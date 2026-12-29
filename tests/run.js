@@ -437,6 +437,39 @@ test('analyse: signalen en prognose delen één maat voor een gewone maand; vate
   });
   eq(r, { zelfde: true, robuust: true, vat: true });
 });
+test('vat afronden: volledig betaald of rest vrij, per venster, en een nieuwe betaling heropent', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const nu = new Date(), y = nu.getFullYear(), m = mkd(nu), dec = _monthKey(y, 12), nov = _monthKey(y, 11);
+    S.fixedPayments = []; S.fixedDone = {}; _invalidateCaches();
+    // Maandvat: volledig betaald → het voorziene bedrag wordt bijgeboekt, niets komt vrij
+    setPotDone('internet', m, 'paid');
+    const net = getFixedPot('internet', m);
+    // Jaarvat: 700 van 1200 betaald, klaar → 500 komt vrij, in december en nergens anders
+    S.fixedPayments.push({ id: 'r1', fixedId: 'reizen_e', month: _monthKey(y, 3), amount: 700, detail: 'Reis', ts: 1 });
+    const decVoor = getPotRelease(dec);
+    setPotDone('reizen_e', nov, 'left');
+    const vrij = { nov: getPotRelease(nov), dec: getPotRelease(dec), volgendJaar: getPotRelease(_monthKey(y + 1, 12)) };
+    const klaarDitJaar = getFixedPot('reizen_e', dec).done, klaarVolgend = getFixedPot('reizen_e', _monthKey(y + 1, 1)).done;
+    // Toch nog een betaling: het vat staat weer open en er komt niets meer vrij
+    addFixedPayment('reizen_e', dec, 100, 'Nagekomen');
+    const na = { done: getFixedPot('reizen_e', dec).done, dec: getPotRelease(dec) };
+    // Oude opgeslagen data zonder het veld blijft werken
+    const oud = JSON.parse(JSON.stringify(S)); delete oud.fixedDone; delete S.fixedDone; hydrateState(oud);
+    return { netUsed: net.used, netDone: net.done, netVrij: getPotRelease(m) , decVoor, vrij, klaarDitJaar, klaarVolgend, na, hydrate: JSON.stringify(S.fixedDone) };
+  });
+  eq(r, { netUsed: 45, netDone: true, netVrij: 0, decVoor: 0, vrij: { nov: 0, dec: 500, volgendJaar: 0 }, klaarDitJaar: true, klaarVolgend: false, na: { done: false, dec: 0 }, hydrate: '{}' });
+});
+test('vat afronden: bevestigen via het scherm telt de rest bij de buffer', async ({ page }) => {
+  // Kwartaalvat Water (90): 40 betaald. Zet de klok op de laatste maand van het kwartaal door het venster te kiezen.
+  const r0 = await page.evaluate(() => { S.fixedDone = {}; S.fixedPayments = S.fixedPayments.filter(p => p.fixedId === 'water'); _invalidateCaches(); updateDash();
+    const m = mkd(new Date()), pot = getFixedPot('water', m); return { m, laatste: pot.win.to === m, saved: getSaved(m), left: pot.left }; });
+  await page.evaluate(() => openMetricDetail('vast'));
+  await page.click('#vat-water .vat-done');
+  await page.click('#pd-left');
+  const r1 = await page.evaluate(m => ({ done: getFixedPot('water', m).done, saved: getSaved(m), knop: document.querySelector('#vat-water .vat-done.on') !== null, home: document.querySelector('#d-pots .pot-row.done') !== null }), r0.m);
+  ok(r1.done && r1.knop && r1.home, 'vat niet als afgerond getoond: ' + JSON.stringify(r1));
+  eq(Math.round((r1.saved - r0.saved) * 100) / 100, r0.laatste ? r0.left : 0, 'de rest komt alleen in de laatste maand van het venster bij de buffer');
+});
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {
     const href = document.querySelector('link[rel=manifest]').href;

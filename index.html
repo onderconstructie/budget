@@ -971,6 +971,10 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 .qe-pot-btn strong{font-weight:700}
 .qe-pot-btn span{float:right;font-family:var(--mono);font-size:11px;color:var(--n3);margin-left:8px}
 .qe-pot-btn.on{border-style:solid;background:rgba(14,165,233,.13)}
+.vat-done{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--l1);background:transparent;border-radius:100px;font-family:var(--mono);font-size:11px;font-weight:700;color:var(--n2);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.vat-done.on{border-color:rgba(22,163,74,.3);background:var(--g-dim);color:var(--g)}
+.pot-row.done .cat-bar-fill{opacity:.45}
+.pot-check{display:inline-flex;color:var(--g);flex-shrink:0}
 .qf-others{margin-top:10px;border-top:1px solid var(--l0);padding-top:4px}
 .qf-others summary{list-style:none;cursor:pointer;padding:10px 0;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--n2);display:flex;justify-content:space-between;align-items:center}
 .qf-others summary::-webkit-details-marker{display:none}
@@ -1352,7 +1356,7 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 <div class="set-section"><div class="set-title">Gevaarlijk</div><div class="set-list">
 <div class="set-row danger" id="s-reset"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Alles wissen</span></div>
 </div></div>
-<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.072</div>
+<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.073</div>
 <div class="set-section" id="disclaimer-section">
   <div class="set-title">Disclaimer</div>
   <p class="set-note" style="font-size:11.5px;line-height:1.6;color:var(--n3)">
@@ -1643,6 +1647,7 @@ function hydrateState(p){
   S={...S,...p};
   if(!S.monthlyData)S.monthlyData={};
   if(!Array.isArray(S.fixedPayments))S.fixedPayments=[];  // betalingen afgeboekt op een vaste kost
+  if(!S.fixedDone||typeof S.fixedDone!=='object'||Array.isArray(S.fixedDone))S.fixedDone={};  // vaten die je als afgerond bevestigde, per venster
   if(!S.wealth)S.wealth={accounts:[],holdings:[]};
   if(!Array.isArray(S.wealth.accounts))S.wealth.accounts=[];
   if(!Array.isArray(S.wealth.holdings))S.wealth.holdings=[];
@@ -1833,6 +1838,7 @@ function getFixedPot(fixedId,mk){
   const used=payments.reduce((t,p)=>t+(p.amount||0),0);
   const elapsed=Math.min(win.months,Math.max(1,win.elapsed));
   return{group:f.group,item:f.item,win,capacity,used,payments,
+    done:isPotDone(fixedId,win),
     left:capacity-used,
     pct:capacity>0?used/capacity:0,
     accrued:capacity*elapsed/win.months,
@@ -1841,6 +1847,9 @@ function getFixedPot(fixedId,mk){
 function addFixedPayment(fixedId,month,amount,detail){
   if(!Array.isArray(S.fixedPayments))S.fixedPayments=[];
   S.fixedPayments.push({id:genId(),fixedId,month,amount,detail:(detail||'').trim(),ts:Date.now()});
+  // Komt er toch nog een betaling bij, dan was het vat niet afgerond.
+  const fi=getFixedItem(fixedId);
+  if(fi&&S.fixedDone)delete S.fixedDone[_potKey(fixedId,fixedPotWindow(fi.item.period||'m',month))];
   markActivity();
   save();
 }
@@ -1848,13 +1857,54 @@ function deleteFixedPayment(id){
   S.fixedPayments=(S.fixedPayments||[]).filter(p=>p.id!==id);
   save();
 }
+// === VAT AFRONDEN ===
+// Jouw bevestiging dat een vat voor dit venster klaar is: er komt geen betaling meer bij.
+// Pas met die bevestiging weet de app dat wat overblijft ook echt over is. Bewaard per venster
+// (kost + eerste maand van het venster), zodat een nieuw jaar of kwartaal weer open begint.
+function _potKey(fixedId,win){return fixedId+'|'+win.from;}
+function isPotDone(fixedId,win){return !!(S.fixedDone&&S.fixedDone[_potKey(fixedId,win)]);}
+// mode 'paid': het voorziene bedrag is volledig betaald → boek het resterende stuk bij en rond af.
+// mode 'left': klaar, de rest blijft over → rond af zonder iets bij te boeken.
+function setPotDone(fixedId,mk,mode){
+  const pot=getFixedPot(fixedId,mk);
+  if(!pot)return false;
+  if(mode==='paid'&&pot.left>0.005)addFixedPayment(fixedId,mk,Math.round(pot.left*100)/100,'');
+  if(!S.fixedDone)S.fixedDone={};
+  S.fixedDone[_potKey(fixedId,pot.win)]={ts:Date.now()};
+  pot.item.track=true;
+  markActivity();
+  save();
+  return true;
+}
+function reopenPot(fixedId,mk){
+  const f=getFixedItem(fixedId);
+  if(!f||!S.fixedDone)return;
+  delete S.fixedDone[_potKey(fixedId,fixedPotWindow(f.item.period||'m',mk))];
+  save();
+}
+// Wat uit afgeronde vaten vrijkomt in maand mk. Het valt in de laatste maand van het venster:
+// pas dan is de voorziening volledig opzij gezet (een jaarvat van 1200 heeft in maart nog maar
+// 300 opgebouwd; de rest eerder als gespaard tellen zou geld tonen dat er nog niet is).
+function getPotRelease(mk){
+  const done=S.fixedDone;
+  if(!done||!Object.keys(done).length)return 0;
+  let tot=0;
+  getFixedItems().forEach(({item})=>{
+    const win=fixedPotWindow(item.period||'m',mk);
+    if(win.to!==mk||!done[_potKey(item.id,win)])return;
+    const used=getFixedPayments(item.id,win).reduce((t,p)=>t+(p.amount||0),0);
+    tot+=Math.max(0,(item.amount||0)-used);
+  });
+  return tot;
+}
 // === WISSELWERKING VATEN ↔ MAAND ===
 // Wat in maand mk bóven de voorziening van een vat is betaald. Dat geld was niet
 // gereserveerd: het komt uit je vrije ruimte en gaat dus van je buffer/gespaard af.
 // Alleen het stuk dat in déze maand over de rand ging telt hier; zo valt een
 // overschrijding precies één keer, in de maand waarin ze gebeurde.
-// Een niet-opgebruikt vat telt bewust níet als extra gespaard: de app kan niet weten
-// of het geld echt over is of dat een betaling nog niet is afgeboekt.
+// Een niet-opgebruikt vat telt níet vanzelf als extra gespaard: de app kan niet weten of het
+// geld echt over is of dat een betaling nog niet is afgeboekt. Dat weet ze pas als jij het vat
+// afrondt (zie VAT AFRONDEN): dan komt de rest vrij via getPotRelease().
 function getPotOverrun(mk){
   const pays=S.fixedPayments||[];
   if(!pays.length)return 0;
@@ -2363,17 +2413,17 @@ function updateDashPots(m){
     const st=p.over?'danger':p.pct>=0.9?'warn':'ok';
     const rc=p.over?'var(--r)':p.pct>=0.9?'var(--w)':'var(--g)';
     const tick=p.capacity>0&&p.win.months>1?`<div class="cat-pace-tick" style="left:${Math.min(96,Math.round(p.accrued/p.capacity*100))}%"></div>`:'';
-    const voor=!p.over&&p.ahead>0.5&&p.win.months>1?` · ${fmt(p.ahead)} voor`:'';
-    return`<div class="cat-row pot-row${p.over?' over':''}" data-pid="${p.item.id}">
+    const voor=!p.over&&!p.done&&p.ahead>0.5&&p.win.months>1?` · ${fmt(p.ahead)} voor`:'';
+    return`<div class="cat-row pot-row${p.over?' over':''}${p.done?' done':''}" data-pid="${p.item.id}">
       <div class="cat-icon" style="background:${clr.bg};color:${clr.c}">${ic(p.group.icon||'folder')}</div>
       <div class="cat-info">
-        <div class="cat-name">${esc(p.item.name)}${p.over?'<i class="cat-alarm">!</i>':''}</div>
-        <div class="cat-bar-track"><div class="cat-bar-inner"><div class="cat-bar-fill ${st}" style="width:${Math.min(100,p.pct*100)}%"></div></div>${tick}</div>
+        <div class="cat-name">${esc(p.item.name)}${p.over?'<i class="cat-alarm">!</i>':''}${p.done?'<span class="pot-check" title="Afgerond"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>':''}</div>
+        <div class="cat-bar-track"><div class="cat-bar-inner"><div class="cat-bar-fill ${st}" style="width:${Math.min(100,p.pct*100)}%"></div></div>${p.done?'':tick}</div>
         <div class="cat-bar-meta"><span class="cat-bar-meta-spent">${fmt(p.used)}</span><span class="cat-bar-meta-sep">/</span>${fmt(p.capacity)} · ${esc(p.win.label)}${voor}</div>
       </div>
       <div class="cat-right">
         <div class="cat-amount" style="color:${rc}">${p.over?'+'+fmt(-p.left):fmt(p.left)}</div>
-        <div class="cat-pct" style="color:${rc};opacity:${p.over?1:.7}">${p.capacity>0?Math.round(p.pct*100)+'%':''}</div>
+        <div class="cat-pct" style="color:${rc};opacity:${p.over?1:.7}">${p.done&&!p.over?(p.left>0.005?'vrij':'klaar'):p.capacity>0?Math.round(p.pct*100)+'%':''}</div>
       </div>
       <button class="cat-add-btn" aria-label="Betaling afboeken op ${esc(p.item.name)}" onclick="event.stopPropagation();openPotEntry('${p.item.id}');"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
     </div>`;}).join('')}</div>`;
@@ -3301,6 +3351,7 @@ function _qeUpdateTotals(m){
 // === CONFIRM MODAL (vervangt confirm()) ===
 function openConfirmModal(title,body,confirmLabel,onConfirm,danger=true){
   const modal=$('m-new');
+  {const t=$('m-new-title');if(t)t.textContent='Bevestigen';}
   $('m-new-body').innerHTML=`
     <div style="text-align:center;padding:4px 0 20px">
       <div style="font-size:15px;font-weight:700;margin-bottom:8px;color:var(--n0)">${title}</div>
@@ -3326,7 +3377,8 @@ function getSaved(m){
   const now=new Date();
   const curKey=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
   // Wat boven de voorziening van een vat is betaald, was niet gereserveerd en gaat van je buffer af.
-  const over=getPotOverrun(m);
+  // Wat uit een afgerond vat overblijft, komt er in de laatste maand van zijn venster weer bij.
+  const over=getPotOverrun(m)-getPotRelease(m);
   if(m===curKey&&budget>0){
     return Math.max(0,income-fixed-budget-over);
   }
@@ -7948,6 +8000,9 @@ function buildVastDetail(){
         <span style="flex-shrink:0">${pot.over?`<span style="color:var(--r);font-weight:700">${fmt(-pot.left)} over de voorziening</span>`:`${fmt(pot.left)} nog voorzien`}</span>
       </div>
       ${item.track?'':'<div style="font-size:10px;color:var(--n3);margin-top:3px;font-style:italic">Vat staat uit — blijft zichtbaar zolang er een betaling op staat.</div>'}
+      <div style="margin-top:7px">${pot.done
+        ?`<button class="vat-done on" onclick="askReopenPot('${item.id}')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Afgerond${pot.left>0.005?` · ${fmt(pot.left)} vrij${pot.win.months>1?' in '+MONTHS[parseInt(pot.win.to.slice(5,7))-1].toLowerCase():''}`:''}</button>`
+        :`<button class="vat-done" onclick="askPotDone('${item.id}')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Bevestig: vat is klaar</button>`}</div>
       ${pot.payments.length?`<div style="margin-top:7px;display:flex;flex-direction:column;gap:4px">
         ${pot.payments.map(pay=>`<div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--n2)">
           <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${pay.detail&&pay.detail!==item.name?esc(pay.detail):''}</span>
@@ -8003,6 +8058,37 @@ function buildVastDetail(){
   ${groups.map(groupSection).join('')}`;
 }
 
+// Bevestiging dat een vat klaar is. Twee mogelijke waarheden, dus twee knoppen:
+// het voorziene bedrag is helemaal betaald, of je bent klaar en de rest blijft over.
+function askPotDone(fixedId){
+  const m=mkd(),pot=getFixedPot(fixedId,m);
+  if(!pot)return;
+  const klaar=mode=>{$('m-new').classList.remove('open');setPotDone(fixedId,m,mode);updateDash();openMetricDetail('vast');
+    requestAnimationFrame(()=>{const el=document.getElementById('vat-'+fixedId);if(el)el.scrollIntoView({block:'center'});});
+    const p=getFixedPot(fixedId,m);showToast(p&&p.left>0.005?`${p.item.name} afgerond · ${fmt(p.left)} vrij`:`${pot.item.name} afgerond`,2800);};
+  const rest=pot.left>0.005;
+  {const t=$('m-new-title');if(t)t.textContent='Vat afronden';}
+  $('m-new-body').innerHTML=`
+    <div style="text-align:center;padding:4px 0 18px">
+      <div style="font-size:15px;font-weight:700;margin-bottom:8px;color:var(--n0)">${esc(pot.item.name)} afronden</div>
+      <div style="font-size:13px;color:var(--n2);line-height:1.55">${fmt(pot.used)} van ${fmt(pot.capacity)} betaald voor ${esc(pot.win.label)}.${rest?' Wat klopt?':' Er komt geen betaling meer bij.'}</div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${rest?`<button class="btn btn-primary" id="pd-paid">Volledig betaald · boek ${fmt(pot.left)} bij</button>
+      <button class="btn btn-ghost" id="pd-left">Klaar · ${fmt(pot.left)} blijft over</button>`
+      :`<button class="btn btn-primary" id="pd-left">Bevestigen</button>`}
+      <button class="btn btn-ghost" id="pd-cancel" style="border-color:transparent;color:var(--n3)">Annuleren</button>
+    </div>`;
+  $('pd-cancel').onclick=()=>$('m-new').classList.remove('open');
+  if($('pd-paid'))$('pd-paid').onclick=()=>klaar('paid');
+  $('pd-left').onclick=()=>klaar('left');
+  $('m-new').classList.add('open');
+}
+function askReopenPot(fixedId){
+  const f=getFixedItem(fixedId);
+  openConfirmModal('Vat heropenen',`${esc(f?.item.name||'Dit vat')} staat dan weer open. Betalingen blijven staan.`,'Heropenen',
+    ()=>{reopenPot(fixedId,mkd());updateDash();openMetricDetail('vast');},false);
+}
 function removeFixedPayment(id){
   const pay=(S.fixedPayments||[]).find(p=>p.id===id);
   if(!pay)return;
@@ -8080,6 +8166,8 @@ function buildGespaardDetail(m){
   // Betaald boven de voorziening van een vat: niet gereserveerd geld, dus van de buffer af.
   const potOver=getPotOverrun(m);
   if(potOver>0)breakdown.push({lbl:'− Boven voorziening vaten',val:-potOver,c:'var(--r)'});
+  const potFree=getPotRelease(m);
+  if(potFree>0)breakdown.push({lbl:'+ Vrij uit afgeronde vaten',val:potFree,c:'var(--g)'});
 
   // ── Tip ───────────────────────────────────────────────
   const topVar=S.categories.filter(c=>c.type==='monthly')
