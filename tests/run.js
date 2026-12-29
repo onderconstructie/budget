@@ -470,6 +470,29 @@ test('vat afronden: bevestigen via het scherm telt de rest bij de buffer', async
   ok(r1.done && r1.knop && r1.home, 'vat niet als afgerond getoond: ' + JSON.stringify(r1));
   eq(Math.round((r1.saved - r0.saved) * 100) / 100, r0.laatste ? r0.left : 0, 'de rest komt alleen in de laatste maand van het venster bij de buffer');
 });
+test('jaaroverzicht: jaarbedragen, echte betalingen bij vaten, aanname bij de rest', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const nu = new Date(), y = nu.getFullYear(), frac = (nu.getMonth() + 1) / 12;
+    S.fixedPayments = [
+      { id: 'j1', fixedId: 'reizen_e', month: _monthKey(y, 2), amount: 700, detail: 'Reis', ts: 1 },
+      { id: 'j2', fixedId: 'water', month: _monthKey(y, 1), amount: 100, detail: '', ts: 2 },
+      { id: 'j3', fixedId: 'reizen_e', month: _monthKey(y - 1, 6), amount: 999, detail: 'Vorig jaar', ts: 3 },
+    ];
+    S.fixedDone = {}; _invalidateCaches();
+    const d = getFixedYear(y), vorig = getFixedYear(y - 1);
+    const vind = (a, id) => a.find(x => x.item.id === id);
+    const jaarVast = getFixedCosts() * 12;
+    return { cap: Math.round(d.cap), jaarVast: Math.round(jaarVast),
+      reizen: [vind(d.vat, 'reizen_e').cap, vind(d.vat, 'reizen_e').paid], water: [vind(d.vat, 'water').cap, vind(d.vat, 'water').paid],
+      huurAuto: Math.abs(vind(d.auto, 'huur').paid - 850 * 12 * frac) < 0.01, huurCap: vind(d.auto, 'huur').cap,
+      vorigReizen: vind(vorig.vat, 'reizen_e').paid, vorigFrac: vorig.frac };
+  });
+  eq(r.cap, r.jaarVast, 'jaartotaal moet 12× de maandelijkse vaste kosten zijn');
+  eq([r.reizen, r.water, r.huurCap, r.huurAuto, r.vorigReizen, r.vorigFrac], [[1200, 700], [360, 100], 10200, true, 999, 1]);
+  await page.evaluate(() => { updateDash(); });
+  await page.click('#d-pots .fy-link');
+  ok(await page.locator('#detail-modal-body .fy-row').count() >= 3, 'jaaroverzicht toont geen balken');
+});
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {
     const href = document.querySelector('link[rel=manifest]').href;
