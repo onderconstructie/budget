@@ -135,7 +135,9 @@ test('vaten: betaling op een vaste kost vult het vat en raakt de maandbudgetten 
     const na = { spent: getMonthSpent(m), budget: getMonthBudget(), saved: getSaved(m) };
     return { voor, na, gebruikt0: pot0.used, gebruikt1: pot1.used, capaciteit: pot1.capacity, over: pot1.over, venster: pot1.win.label };
   });
-  eq(r.voor, r.na, 'maandcijfers mogen niet wijzigen');
+  eq([r.voor.spent, r.voor.budget], [r.na.spent, r.na.budget], 'uitgaven en budgetten mogen niet wijzigen');
+  // 300 + 300 op een voorziening van 540: de 60 erboven was niet gereserveerd en gaat van de buffer af.
+  eq(Math.round((r.voor.saved - r.na.saved) * 100) / 100, 60, 'alleen het stuk boven de voorziening gaat van de buffer af');
   eq(r.gebruikt1 - r.gebruikt0, 300, 'vat moet met 300 vullen');
   eq(r.capaciteit, 540, 'jaarvat = het jaarbedrag van de vaste kost');
   eq(r.venster, String(new Date().getFullYear()), 'jaarvat loopt over het kalenderjaar');
@@ -360,6 +362,80 @@ test('prognose: leert je ritme, robuust voor uitschieters, banden kloppen', asyn
   ok(r.banden, 'p10 ≤ punt ≤ p90 geschonden');
   ok(r.kansen.every((k, i) => i === 0 || k <= r.kansen[i - 1] + 1e-9), 'kans boven budget moet dalen met hoger budget: ' + r.kansen.map(k => k.toFixed(2)));
   ok(Math.abs(r.laatOnder) < 0.5, 'op dag 29 moet "niets meer uitgeven" binnen de band vallen (p10 = besteed)');
+});
+test('wisselwerking: binnen de voorziening verandert niets, erboven telt één keer, in de juiste maand', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const nu = new Date(), y = nu.getFullYear(), m = mkd(nu);
+    S.fixedPayments = []; _invalidateCaches();
+    const s0 = getSaved(m);
+    addFixedPayment('reizen_e', m, 500, 'Vlucht');            // voorziening 1200/jaar: ruim binnen
+    const binnen = s0 - getSaved(m);
+    // Overschrijding in een eerdere maand mag de huidige maand niet opnieuw raken
+    S.fixedPayments = [{ id: 'x1', fixedId: 'onderhoud_e', month: _monthKey(y, 1), amount: 700, detail: 'Dak', ts: 1 }];
+    const jan = getPotOverrun(_monthKey(y, 1)), feb = getPotOverrun(_monthKey(y, 2));
+    S.fixedPayments.push({ id: 'x2', fixedId: 'onderhoud_e', month: _monthKey(y, 2), amount: 50, detail: 'Goot', ts: 2 });
+    const feb2 = getPotOverrun(_monthKey(y, 2));
+    // Kwartaalvat: een nieuw kwartaal begint weer op nul
+    S.fixedPayments = [{ id: 'x3', fixedId: 'water', month: _monthKey(y, 3), amount: 120, detail: '', ts: 3 }, { id: 'x4', fixedId: 'water', month: _monthKey(y, 4), amount: 80, detail: '', ts: 4 }];
+    return { binnen, jan, feb, feb2, q1: getPotOverrun(_monthKey(y, 3)), q2: getPotOverrun(_monthKey(y, 4)) };
+  });
+  eq(r, { binnen: 0, jan: 100, feb: 0, feb2: 50, q1: 30, q2: 0 });
+});
+test('wisselwerking: omschrijving herkennen en een uitgave omzetten naar een vat', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const m = mkd(new Date());
+    S.fixedPayments = []; _invalidateCaches();
+    const opNaam = matchFixedItem('internet')?.item.id, onbekend = matchFixedItem('Leverancier Q');
+    addFixedPayment('internet', m, 45, 'Leverancier Q');
+    const geleerd = matchFixedItem('leverancier q')?.item.id, kort = matchFixedItem('le');
+    // Een uitgave die per ongeluk in een maandbudget staat, omzetten
+    addTransaction('c3', m, 80, 'Hotel'); _invalidateCaches();
+    const tx = S.transactions.find(t => t.detail === 'Hotel' && t.month === m);
+    const voor = { cat: getCatSpent('c3', m), maand: getMonthSpent(m), vat: getFixedPot('reizen_e', m).used };
+    const gelukt = moveTxToPot(tx.id, 'reizen_e');
+    const na = { cat: getCatSpent('c3', m), maand: getMonthSpent(m), vat: getFixedPot('reizen_e', m).used };
+    const txTot = S.transactions.filter(t => t.month === m).reduce((s, t) => s + t.amount, 0);
+    return { opNaam, onbekend, geleerd, kort, gelukt, dCat: voor.cat - na.cat, dMaand: voor.maand - na.maand, dVat: na.vat - voor.vat,
+      weg: !S.transactions.some(t => t.id === tx.id), sync: Math.abs(txTot - na.maand) < 0.01, aan: getFixedItem('reizen_e').item.track === true };
+  });
+  eq(r, { opNaam: 'internet', onbekend: null, geleerd: 'internet', kort: null, gelukt: true, dCat: 80, dMaand: 80, dVat: 80, weg: true, sync: true, aan: true });
+});
+test('wisselwerking: voorstel in de invoer boekt op het vat, startscherm toont de vaten', async ({ page }) => {
+  await page.evaluate(() => { S.fixedPayments = []; addFixedPayment('internet', mkd(new Date()), 45, 'Leverancier Q'); _invalidateCaches(); updateDash(); });
+  ok(await page.locator('#d-pots .pot-row').count() >= 1, 'geen vaten op het startscherm');
+  const m = await page.evaluate(() => mkd(new Date()));
+  const voor = await page.evaluate(m => ({ spent: getMonthSpent(m), vat: getFixedPot('internet', m).used }), m);
+  await page.click('#fab');
+  await page.fill('#qa-c2', '45'); await page.fill('#qd-c2', 'Leverancier Q');
+  await page.click('#qh-c2 .qe-pot-btn');
+  ok(await page.locator('#qh-c2 .qe-pot-btn.on').count() === 1, 'rij niet omgezet naar het vat');
+  await page.click('#qe-save');
+  const na = await page.evaluate(m => ({ spent: getMonthSpent(m), vat: getFixedPot('internet', m).used }), m);
+  eq([na.spent - voor.spent, na.vat - voor.vat], [0, 45], 'moet op het vat komen en niet in het maandbudget');
+  // Zonder het voorstel aan te tikken blijft het een gewone uitgave
+  await page.click('#fab');
+  await page.fill('#qa-c2', '10'); await page.fill('#qd-c2', 'Leverancier Q');
+  await page.click('#qe-save');
+  const na2 = await page.evaluate(m => ({ spent: getMonthSpent(m), vat: getFixedPot('internet', m).used }), m);
+  eq([Math.round(na2.spent - na.spent), na2.vat - na.vat], [10, 0], 'een voorstel mag nooit vanzelf boeken');
+});
+test('analyse: signalen en prognose delen één maat voor een gewone maand; vaten geven een signaal', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const m = mkd(new Date()), cats = S.categories.filter(c => c.type === 'monthly'), echt = calcPace;
+    window.calcPace = () => ({ dayOfMonth: 15, daysInMonth: 30, pctElapsed: 0.5, isCurrentMonth: true, daysLeft: 16 });
+    S.monthlyData[m] = {}; cats.forEach(c => { S.monthlyData[m][c.id] = c.budget * 0.4; });
+    // Eén extreme maand: een gewoon gemiddelde schuift mee, de gedeelde maat niet
+    const k = mkd(new Date(new Date().getFullYear(), new Date().getMonth() - 2, 1));
+    cats.forEach(c => { S.monthlyData[k][c.id] = (S.monthlyData[k][c.id] || 0) * 6; });
+    S.fixedPayments = [{ id: 'v1', fixedId: 'onderhoud_e', month: m, amount: 650, detail: 'Ketel', ts: 1 }];
+    _invalidateCaches();
+    const fc = calcMonthEndForecast(), lvl = calcHistLevel(), ruw = calcStats(getMonthHistory(12).map(h => h.spent));
+    renderFcSignals();
+    const txt = document.getElementById('fc-signals').textContent;
+    window.calcPace = echt; _invalidateCaches();
+    return { zelfde: Math.abs(fc.histMean - lvl.mean) < 0.01 && Math.abs(fc.histStd - lvl.std) < 0.01, robuust: lvl.std < ruw.std * 0.7, vat: /boven de voorziening/.test(txt) && /Onderhoud/.test(txt) };
+  });
+  eq(r, { zelfde: true, robuust: true, vat: true });
 });
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {

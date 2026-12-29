@@ -961,11 +961,21 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 .qe-row:last-child{border-bottom:none}
 .qe-row-top{display:flex;align-items:center;gap:10px}
 .qe-row-expand{max-height:0;overflow:hidden;transition:max-height .25s cubic-bezier(.4,0,.2,1),opacity .2s;opacity:0;pointer-events:none}
-.qe-row-expand.open{max-height:120px;opacity:1;pointer-events:auto;margin-top:8px}
+.qe-row-expand.open{max-height:190px;opacity:1;pointer-events:auto;margin-top:8px}
 /* Chips */
 .qe-chips{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
 .qe-chip{padding:3px 9px;background:rgba(0,0,0,.05);border:none;border-radius:100px;font-size:12.5px;font-weight:600;color:var(--n2);cursor:pointer;white-space:nowrap;transition:all .12s;-webkit-tap-highlight-color:transparent}
 .qe-chip:active,.qe-chip.selected{background:var(--a-dim);color:var(--a)}
+.qe-pot-hint:empty{display:none}
+.qe-pot-btn{margin-top:6px;width:100%;text-align:left;padding:7px 10px;border:1px dashed rgba(14,165,233,.45);background:rgba(14,165,233,.06);border-radius:var(--r6);font-family:var(--sans);font-size:12px;line-height:1.35;color:var(--n1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.qe-pot-btn strong{font-weight:700}
+.qe-pot-btn span{float:right;font-family:var(--mono);font-size:11px;color:var(--n3);margin-left:8px}
+.qe-pot-btn.on{border-style:solid;background:rgba(14,165,233,.13)}
+.qf-others{margin-top:10px;border-top:1px solid var(--l0);padding-top:4px}
+.qf-others summary{list-style:none;cursor:pointer;padding:10px 0;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--n2);display:flex;justify-content:space-between;align-items:center}
+.qf-others summary::-webkit-details-marker{display:none}
+.qf-others summary span{font-weight:600;color:var(--n3)}
+.qf-others-note{font-size:11px;color:var(--n3);margin:-4px 0 6px}
 /* Detail input */
 .qe-detail-input{width:100%;padding:7px 10px;font-size:13px;font-family:var(--sans);background:rgba(0,0,0,.04);border:none;border-radius:var(--r6);color:var(--n0);outline:none;transition:background .15s;box-sizing:border-box}
 .qe-detail-input:focus{background:var(--s0);box-shadow:0 0 0 1.5px var(--a)}
@@ -1121,6 +1131,8 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
       <span class="dh-label-meta" id="d-cats-meta"></span>
     </div>
     <div id="d-cats" class="dh-cats"></div>
+    <!-- Vaten: betalingen op je voorziene (vaste) kosten -->
+    <div id="d-pots"></div>
 
     <!-- Score: verborgen, waarden worden gevuld voor analytics + hero -->
     <span class="hidden" id="health-tip"></span>
@@ -1340,7 +1352,7 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 <div class="set-section"><div class="set-title">Gevaarlijk</div><div class="set-list">
 <div class="set-row danger" id="s-reset"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Alles wissen</span></div>
 </div></div>
-<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.071</div>
+<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.072</div>
 <div class="set-section" id="disclaimer-section">
   <div class="set-title">Disclaimer</div>
   <p class="set-note" style="font-size:11.5px;line-height:1.6;color:var(--n3)">
@@ -1836,6 +1848,82 @@ function deleteFixedPayment(id){
   S.fixedPayments=(S.fixedPayments||[]).filter(p=>p.id!==id);
   save();
 }
+// === WISSELWERKING VATEN ↔ MAAND ===
+// Wat in maand mk bóven de voorziening van een vat is betaald. Dat geld was niet
+// gereserveerd: het komt uit je vrije ruimte en gaat dus van je buffer/gespaard af.
+// Alleen het stuk dat in déze maand over de rand ging telt hier; zo valt een
+// overschrijding precies één keer, in de maand waarin ze gebeurde.
+// Een niet-opgebruikt vat telt bewust níet als extra gespaard: de app kan niet weten
+// of het geld echt over is of dat een betaling nog niet is afgeboekt.
+function getPotOverrun(mk){
+  const pays=S.fixedPayments||[];
+  if(!pays.length)return 0;
+  let tot=0;
+  getFixedItems(false).forEach(({item})=>{
+    const win=fixedPotWindow(item.period||'m',mk);
+    const cap=item.enabled===true?(item.amount||0):0;
+    let before=0,inMonth=0;
+    for(const p of pays){
+      if(p.fixedId!==item.id||p.month<win.from||p.month>mk)continue;
+      if(p.month<mk)before+=p.amount||0;else inMonth+=p.amount||0;
+    }
+    if(inMonth>0)tot+=Math.max(0,before+inMonth-cap)-Math.max(0,before-cap);
+  });
+  return tot;
+}
+// Vooruitblik op een vat: loopt de uitgave voor op wat je al opzij zette, en waar kom je uit?
+// `ahead` > 0: je betaalde al meer dan je via je vaste kosten tot nu toe reserveerde; dat stuk
+// schiet je tijdelijk voor uit je vrije geld. `prevUsed` = wat je in het vorige venster betaalde.
+// Bewust geen berekend 'verwacht eindtotaal': met een handvol betalingen per jaar zou dat schijnprecisie zijn.
+function getPotOutlook(fixedId,mk){
+  const pot=getFixedPot(fixedId,mk||mkd());
+  if(!pot)return null;
+  const y=parseInt(pot.win.from.slice(0,4)),m=parseInt(pot.win.from.slice(5,7));
+  const prevFrom=new Date(y,m-1-pot.win.months,1),prevTo=new Date(y,m-2,1);
+  const prevWin={from:_monthKey(prevFrom.getFullYear(),prevFrom.getMonth()+1),to:_monthKey(prevTo.getFullYear(),prevTo.getMonth()+1)};
+  const prevUsed=getFixedPayments(fixedId,prevWin).reduce((t,p)=>t+(p.amount||0),0);
+  return Object.assign({},pot,{ahead:pot.used-pot.accrued,prevUsed});
+}
+// Herkent bij welke vaste kost een omschrijving hoort: op de naam van de kost of op een
+// omschrijving die je er eerder op afboekte. Zo leert de app na één keer dat een leveranciersnaam bij
+// Internet hoort. Geeft de kost terug of null; het blijft een voorstel, nooit een automatisme.
+function matchFixedItem(text){
+  const t=(text||'').trim().toLowerCase();
+  if(t.length<3)return null;
+  const items=getFixedItems();
+  let best=null,bestScore=0;
+  for(const {group,item} of items){
+    const name=(item.name||'').trim().toLowerCase();
+    let score=0;
+    if(name.length>=3&&(t===name))score=3;
+    else if(name.length>=4&&(t.includes(name)||(t.length>=4&&name.includes(t))))score=1;
+    for(const p of S.fixedPayments||[]){
+      if(p.fixedId!==item.id)continue;
+      const d=(p.detail||'').trim().toLowerCase();
+      if(d.length<3)continue;
+      if(d===t)score=Math.max(score,4);
+      else if(t.length>=4&&d.length>=4&&(t.includes(d)||d.includes(t)))score=Math.max(score,2);
+    }
+    if(score>bestScore){bestScore=score;best={group,item};}
+  }
+  return best;
+}
+// Zet een bestaande uitgave uit een maandbudget om naar een betaling op een vat.
+// Wijzigt S.transactions én S.monthlyData samen (twee kanten van dezelfde uitgave).
+function moveTxToPot(txId,fixedId,amount,detail){
+  const tx=(S.transactions||[]).find(t=>t.id===txId);
+  const f=getFixedItem(fixedId);
+  if(!tx||!f)return false;
+  if(S.monthlyData[tx.month])S.monthlyData[tx.month][tx.catId]=Math.max(0,(S.monthlyData[tx.month][tx.catId]||0)-tx.amount);
+  S.transactions=S.transactions.filter(t=>t.id!==txId);
+  if(!Array.isArray(S.fixedPayments))S.fixedPayments=[];
+  S.fixedPayments.push({id:genId(),fixedId,month:tx.month,amount:amount!=null?amount:tx.amount,detail:((detail!=null?detail:tx.detail)||'').trim(),ts:tx.ts||Date.now()});
+  f.item.track=true;
+  _invalidateCaches();
+  markActivity();
+  save();
+  return true;
+}
 
 function _snapshotFixedIfNeeded(){
   // Neem automatisch snapshot van vorige maand als die er nog niet is
@@ -2085,6 +2173,7 @@ function updateDash(){
 
   // ── Categories + cats-meta
   updateDashCats(m);
+  updateDashPots(m);
   // count overspent
   const cats=S.categories.filter(c=>c.type==='monthly');
   const nOver=cats.filter(c=>c.budget>0&&getCatSpent(c.id,m)>c.budget).length;
@@ -2261,6 +2350,38 @@ function renderCatRowHTML(cat,m){
     <button class="cat-add-btn" data-qadd="${cat.id}" onclick="event.stopPropagation();openSingleCatEntry('${cat.id}');"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
   </div>`;
 }
+// Vaten op het startscherm: wat je al betaalde op je voorziene kosten, naast je maandbudgetten.
+// Het streepje toont hoeveel je tot nu toe opzij zette; staat de balk er voorbij, dan schiet je voor.
+function updateDashPots(m){
+  const el=$('d-pots');if(!el)return;
+  const pots=getFixedItems(false).filter(({item})=>hasPot(item,m)).map(({item})=>getPotOutlook(item.id,m)).filter(Boolean);
+  if(!pots.length){el.innerHTML='';return;}
+  const used=pots.reduce((t,p)=>t+p.used,0),cap=pots.reduce((t,p)=>t+p.capacity,0);
+  el.innerHTML=`<div class="dh-label" style="margin-top:22px"><span>Vaten · al voorzien</span><span class="dh-label-meta">${fmt(used)} / ${fmt(cap)}</span></div>
+  <div class="dh-cats">${pots.map(p=>{
+    const clr=col(p.group.color||'slate');
+    const st=p.over?'danger':p.pct>=0.9?'warn':'ok';
+    const rc=p.over?'var(--r)':p.pct>=0.9?'var(--w)':'var(--g)';
+    const tick=p.capacity>0&&p.win.months>1?`<div class="cat-pace-tick" style="left:${Math.min(96,Math.round(p.accrued/p.capacity*100))}%"></div>`:'';
+    const voor=!p.over&&p.ahead>0.5&&p.win.months>1?` · ${fmt(p.ahead)} voor`:'';
+    return`<div class="cat-row pot-row${p.over?' over':''}" data-pid="${p.item.id}">
+      <div class="cat-icon" style="background:${clr.bg};color:${clr.c}">${ic(p.group.icon||'folder')}</div>
+      <div class="cat-info">
+        <div class="cat-name">${esc(p.item.name)}${p.over?'<i class="cat-alarm">!</i>':''}</div>
+        <div class="cat-bar-track"><div class="cat-bar-inner"><div class="cat-bar-fill ${st}" style="width:${Math.min(100,p.pct*100)}%"></div></div>${tick}</div>
+        <div class="cat-bar-meta"><span class="cat-bar-meta-spent">${fmt(p.used)}</span><span class="cat-bar-meta-sep">/</span>${fmt(p.capacity)} · ${esc(p.win.label)}${voor}</div>
+      </div>
+      <div class="cat-right">
+        <div class="cat-amount" style="color:${rc}">${p.over?'+'+fmt(-p.left):fmt(p.left)}</div>
+        <div class="cat-pct" style="color:${rc};opacity:${p.over?1:.7}">${p.capacity>0?Math.round(p.pct*100)+'%':''}</div>
+      </div>
+      <button class="cat-add-btn" aria-label="Betaling afboeken op ${esc(p.item.name)}" onclick="event.stopPropagation();openPotEntry('${p.item.id}');"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+    </div>`;}).join('')}</div>`;
+  $$('#d-pots .pot-row').forEach(r=>r.addEventListener('click',()=>{
+    openMetricDetail('vast');
+    requestAnimationFrame(()=>{const t=document.getElementById('vat-'+r.dataset.pid);if(t)t.scrollIntoView({block:'center'});});
+  }));
+}
 function updateDashCats(m){
   const el=$('d-cats');
   const cats=S.categories.filter(c=>c.type==='monthly');
@@ -2280,7 +2401,7 @@ function updateDashCats(m){
     html+=variable.map(cat=>renderCatRowHTML(cat,m)).join('');
   }
   el.innerHTML=html;
-  $$('.cat-row').forEach(r=>r.addEventListener('click',()=>openCatDetail(r.dataset.cid)));
+  $$('#d-cats .cat-row').forEach(r=>r.addEventListener('click',()=>openCatDetail(r.dataset.cid)));
 }
 
 function updateDashTip(m,spent,budget){
@@ -2908,6 +3029,7 @@ function renderQuickEntry(focusCatId){
           ${chipsHTML}
           <datalist id="dl-${cat.id}">${sugg.map(s=>`<option value="${s}">`).join('')}</datalist>
           <input type="text" class="qe-detail-input" id="qd-${cat.id}" placeholder="Omschrijving…" list="dl-${cat.id}" autocomplete="off" maxlength="60">
+          <div class="qe-pot-hint" id="qh-${cat.id}"></div>
         </div>
       </div>`;
     }).join('')}
@@ -2960,20 +3082,21 @@ function renderQuickEntry(focusCatId){
         $$('#chips-'+catId+' .qe-chip').forEach(c=>c.classList.remove('selected'));
         chip.classList.add('selected');
         di.classList.remove('required-error');
+        _qePotHint(catId,m);
       }
     });
   });
 
   // ── Detail input: fout wissen als je typt ─────────────────────────────
   $$('.qe-detail-input').forEach(di=>{
-    di.addEventListener('input',()=>di.classList.remove('required-error'));
+    di.addEventListener('input',()=>{di.classList.remove('required-error');_qePotHint(di.id.slice(3),m);});
   });
 
   // ── Opslaan: verplicht detail valideren ───────────────────────────────
   $('qe-save').onclick=()=>{
     // Forceer eerst commit van actief input — voorkomt race op mobiel toetsenbord
     if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
-    let added=0,hasError=false;
+    let added=0,hasError=false,naarVat=null;
     $$('.qe-amount-input').forEach(inp=>{
       const catId=inp.dataset.qid;
       const add=calc(inp.value)||parseDec(inp.value);
@@ -2986,6 +3109,13 @@ function renderQuickEntry(focusCatId){
         di?.focus();
         if(!hasError){di?.scrollIntoView({block:'center',behavior:'smooth'});}
         hasError=true;
+        return;
+      }
+      // Rij omgezet naar een vat: boek op de vaste kost, niet op het maandbudget.
+      if(inp.dataset.fx&&getFixedItem(inp.dataset.fx)){
+        getFixedItem(inp.dataset.fx).item.track=true;
+        addFixedPayment(inp.dataset.fx,m,add,detail);
+        naarVat=inp.dataset.fx;added+=add;
         return;
       }
       addTransaction(catId,m,add,detail);
@@ -3002,7 +3132,9 @@ function renderQuickEntry(focusCatId){
     }
     $('m-add').classList.remove('open');
     viewMonth=new Date(qeMonth);updateDash();
-    if(added>0)showToast('✓ '+fmt(added)+' toegevoegd');
+    const vp=naarVat?getFixedPot(naarVat,m):null;
+    if(vp)showToast(vp.over?`${vp.item.name}: ${fmt(-vp.left)} over de voorziening`:`Op vat ${vp.item.name}: ${fmt(vp.used)} van ${fmt(vp.capacity)}`,3200);
+    else if(added>0)showToast('✓ '+fmt(added)+' toegevoegd');
   };
 
   // Focus het gevraagde category bedrag-veld
@@ -3012,9 +3144,26 @@ function renderQuickEntry(focusCatId){
   }
 }
 
+// Voorstel onder de omschrijving: herkent de app een vaste kost, dan kun je de rij met één tik
+// naar dat vat sturen. Niets gebeurt vanzelf; een tweede tik zet het terug.
+function _qePotHint(catId,m){
+  const h=document.getElementById('qh-'+catId),di=document.getElementById('qd-'+catId),ai=document.getElementById('qa-'+catId);
+  if(!h||!di||!ai)return;
+  const f=ai.dataset.fx?getFixedItem(ai.dataset.fx):matchFixedItem(di.value);
+  if(!f){h.innerHTML='';delete ai.dataset.fx;return;}
+  const pot=getFixedPot(f.item.id,m);
+  if(ai.dataset.fx){
+    h.innerHTML=`<button type="button" class="qe-pot-btn on">Gaat naar vat <strong>${esc(f.item.name)}</strong> · telt niet mee in dit budget <span>✕</span></button>`;
+    h.firstChild.onclick=()=>{delete ai.dataset.fx;_qePotHint(catId,m);_qeUpdateTotals(m);};
+  } else {
+    h.innerHTML=`<button type="button" class="qe-pot-btn">Al voorzien bij <strong>${esc(f.item.name)}</strong>? Boek op dat vat <span>${fmt(pot.used)} / ${fmt(pot.capacity)}</span></button>`;
+    h.firstChild.onclick=()=>{ai.dataset.fx=f.item.id;_qePotHint(catId,m);_qeUpdateTotals(m);};
+  }
+}
 // Schakelaar boven de invoerlijst: gewone uitgave of afboeking op een vaste kost.
 function qeModeSwitch(){
-  if(!getTrackedFixedItems().length)return '';
+  // Altijd tonen zodra er vaste kosten zijn: een vat hoef je niet vooraf aan te zetten.
+  if(!getFixedItems().length)return '';
   return `<div class="ev-segment" style="margin:0 24px 14px">
     <button type="button" class="ev-seg-btn ${qeMode==='cat'?'active':''}" data-qemode="cat">Categorie</button>
     <button type="button" class="ev-seg-btn ${qeMode==='fixed'?'active':''}" data-qemode="fixed">Vaste kost</button>
@@ -3028,14 +3177,10 @@ function qeWireModeSwitch(){
 
 // Invoerlijst voor vaste kosten: elke rij toont hoe vol het vat van die kost staat.
 function renderQuickEntryFixed(m){
-  const items=getTrackedFixedItems();
-  $('m-add-body').innerHTML=`
-    ${qeModeSwitch()}
-    <div style="padding:0 24px 12px;font-size:11.5px;color:var(--n2);line-height:1.5">
-      Een betaling die hier hoort, telt niet mee in je maandbudgetten: dat geld is al voorzien via je vaste kosten. Ze vult het vat van die kost.
-    </div>
-    <div id="qe-list" style="margin-bottom:16px;padding:0 24px">
-    ${items.length?items.map(({group,item})=>{
+  // Vaten eerst. Elke andere vaste kost kan ook: de eerste betaling zet haar vat vanzelf aan.
+  const items=getFixedItems().filter(({item})=>hasPot(item,m));
+  const others=getFixedItems().filter(({item})=>!hasPot(item,m));
+  const row=({group,item})=>{
       const pot=getFixedPot(item.id,m);
       const clr=col(group.color||'slate');
       const barC=pot.over?'var(--r)':pot.pct>=0.9?'var(--w)':'var(--g)';
@@ -3056,9 +3201,22 @@ function renderQuickEntryFixed(m){
           <input type="text" class="qe-detail-input" id="qfd-${item.id}" placeholder="Omschrijving (optioneel)" autocomplete="off" maxlength="60">
         </div>
       </div>`;
-    }).join(''):`<div style="padding:24px 0;text-align:center;font-size:12.5px;color:var(--n3);line-height:1.6">Nog geen enkele vaste kost heeft een vat.<br>Zet er een aan bij <strong style="color:var(--n2)">Vast</strong> op je startscherm — bedoeld voor posten die je zelf betaalt, zoals reizen of onderhoud.</div>`}
+  };
+  $('m-add-body').innerHTML=`
+    ${qeModeSwitch()}
+    <div style="padding:0 24px 12px;font-size:11.5px;color:var(--n2);line-height:1.5">
+      Een betaling die hier hoort, telt niet mee in je maandbudgetten: dat geld is al voorzien via je vaste kosten. Ze vult het vat van die kost.
+    </div>
+    <div id="qe-list" style="margin-bottom:16px;padding:0 24px">
+    ${items.map(row).join('')}
+    ${others.length?`<details class="qf-others"${items.length?'':' open'}>
+      <summary>${items.length?'Andere vaste kost':'Kies een vaste kost'} <span>${others.length}</span></summary>
+      <div class="qf-others-note">De eerste betaling zet het vat van die kost aan.</div>
+      ${others.map(row).join('')}
+    </details>`:''}
+    ${items.length||others.length?'':`<div style="padding:24px 0;text-align:center;font-size:12.5px;color:var(--n3);line-height:1.6">Je hebt nog geen vaste kosten ingesteld.</div>`}
     </div>`;
-  $('m-add-footer').innerHTML=items.length?`<button class="btn btn-primary btn-block" id="qf-save">Afboeken</button>`:'';
+  $('m-add-footer').innerHTML=(items.length||others.length)?`<button class="btn btn-primary btn-block" id="qf-save">Afboeken</button>`:'';
   qeWireModeSwitch();
   $$('.qf-amount-input').forEach(inp=>{
     enableCalc(inp);
@@ -3095,6 +3253,7 @@ function renderQuickEntryFixed(m){
       const f=getFixedItem(fixedId);
       // Omschrijving is optioneel: bij een vaste kost is de naam zelf al de omschrijving.
       // Lege omschrijving blijft leeg: de naam van de kost staat er al boven.
+      if(f)f.item.track=true;   // een betaling afboeken zet het vat aan
       addFixedPayment(fixedId,m,add,(d?.value||'').trim());
       added+=add;laatste=fixedId;
     });
@@ -3119,11 +3278,17 @@ function renderQuickEntryFixed(m){
       });
     },260);
   };
+  if(_qfFocus){
+    const t=document.getElementById('qfa-'+_qfFocus);_qfFocus=null;
+    if(t){const d=t.closest('details');if(d)d.open=true;setTimeout(()=>{t.focus();t.scrollIntoView({block:'center',behavior:'smooth'});},150);}
+  }
 }
+let _qfFocus=null;
+function openPotEntry(fixedId){_qfFocus=fixedId;openQuickEntry(null,null,'fixed');}
 
 function _qeUpdateTotals(m){
   let adding=0;
-  $$('.qe-amount-input').forEach(i=>{adding+=(calc(i.value)||parseFloat(i.value)||0);});
+  $$('.qe-amount-input').forEach(i=>{if(i.dataset.fx)return;adding+=(calc(i.value)||parseDec(i.value));});
   const qt=$('qe-total');if(qt)qt.textContent=fmt(adding);
   const qa=$('qe-avail');
   if(qa){
@@ -3160,10 +3325,12 @@ function getSaved(m){
   const budget=getMonthBudget();
   const now=new Date();
   const curKey=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+  // Wat boven de voorziening van een vat is betaald, was niet gereserveerd en gaat van je buffer af.
+  const over=getPotOverrun(m);
   if(m===curKey&&budget>0){
-    return Math.max(0,income-fixed-budget);
+    return Math.max(0,income-fixed-budget-over);
   }
-  return Math.max(0,income-fixed-spent);
+  return Math.max(0,income-fixed-spent-over);
 }
 function isCurMonth(m){
   const now=new Date();
@@ -3308,6 +3475,7 @@ function openSingleCatEntry(catId){
       ${chipsHTML}
       <datalist id="sce-dl">${sugg.map(s=>`<option value="${s}">`).join('')}</datalist>
       <input type="text" class="qe-detail-input" id="sce-detail" placeholder="Omschrijving…" list="sce-dl" autocomplete="off" maxlength="60" style="font-size:14px;padding:10px 12px">
+      <div class="qe-pot-hint" id="sce-pot"></div>
     </div>
 
     <!-- Preview balk -->
@@ -3356,9 +3524,22 @@ function openSingleCatEntry(catId){
       if(detailInp){detailInp.value=chip.dataset.val;detailInp.classList.remove('required-error');}
       $$('#sce-chips .qe-chip').forEach(c=>c.classList.remove('selected'));
       chip.classList.add('selected');
+      potHint();
     });
   });
-  if(detailInp)detailInp.addEventListener('input',()=>detailInp.classList.remove('required-error'));
+  // Zelfde voorstel als in de gewone invoer: herkent de app een vaste kost, dan kan dit naar dat vat.
+  let sceFx=null;
+  const potHint=()=>{
+    const h=$('sce-pot');if(!h)return;
+    const f=sceFx?getFixedItem(sceFx):matchFixedItem(detailInp?.value);
+    if(!f){h.innerHTML='';sceFx=null;return;}
+    const pot=getFixedPot(f.item.id,m);
+    h.innerHTML=sceFx
+      ?`<button type="button" class="qe-pot-btn on">Gaat naar vat <strong>${esc(f.item.name)}</strong> · telt niet mee in dit budget <span>✕</span></button>`
+      :`<button type="button" class="qe-pot-btn">Al voorzien bij <strong>${esc(f.item.name)}</strong>? Boek op dat vat <span>${fmt(pot.used)} / ${fmt(pot.capacity)}</span></button>`;
+    h.firstChild.onclick=()=>{sceFx=sceFx?null:f.item.id;potHint();};
+  };
+  if(detailInp)detailInp.addEventListener('input',()=>{detailInp.classList.remove('required-error');potHint();});
 
   // Opslaan: detail verplicht
   $('sce-save').onclick=()=>{
@@ -3373,10 +3554,13 @@ function openSingleCatEntry(catId){
       setTimeout(()=>{btn.textContent='Toevoegen';btn.style.background='';},2000);
       return;
     }
-    addTransaction(catId,m,add,detail);
+    const fx=sceFx&&getFixedItem(sceFx);
+    if(fx){fx.item.track=true;addFixedPayment(fx.item.id,m,add,detail);}
+    else addTransaction(catId,m,add,detail);
     $('m-add').classList.remove('open');_sceMode=false;
     viewMonth=new Date(qeMonth);updateDash();
-    showToast('✓ '+fmt(add)+' — '+detail);
+    const vp=fx?getFixedPot(fx.item.id,m):null;
+    showToast(vp?(vp.over?`${vp.item.name}: ${fmt(-vp.left)} over de voorziening`:`Op vat ${vp.item.name}: ${fmt(vp.used)} van ${fmt(vp.capacity)}`):'✓ '+fmt(add)+' — '+detail,vp?3200:undefined);
   };
 
   $('m-add').dataset.sceCatId=catId;
@@ -3591,6 +3775,13 @@ function _fcCore(spent,F,lvl,c,nTx){
   };
 }
 
+// Eén maat voor "een gewone maand", gebruikt door de prognose én door alle signalen en
+// statistieken eromheen. Vroeger rekenden die laatste met een gewoon gemiddelde, waardoor één
+// dure maand de σ opblies en de signalen iets anders zeiden dan de prognosebalk.
+function calcHistLevel(){
+  const lvl=_fcLevel(getMonthHistory(12).map((h,i)=>({v:h.spent,age:i+1})));
+  return lvl?{mean:lvl.L,std:lvl.S,n:lvl.n,cv:lvl.L>0?lvl.S/lvl.L:0}:{mean:0,std:0,n:0,cv:0};
+}
 function calcMonthEndForecast(){
   const pace=calcPace();
   const m=mkd();
@@ -6647,7 +6838,7 @@ function renderFcSignals(){
   const da=calcDailyAllowance();
   const cats=S.categories.filter(c=>c.type==='monthly');
   const hist=getMonthHistory(12).filter(h=>h.spent>0);
-  const histStats=calcStats(hist.map(h=>h.spent));
+  const histStats=calcHistLevel();
   const signals=[];
   const getMonthName=(p)=>MONTHS_S[new Date().getMonth()].toLowerCase();
 
@@ -6680,6 +6871,28 @@ function renderFcSignals(){
     signals.push({type:'warning',icon:'zap',
       title:`Verwacht: budget op ${fc.burnDay} ${getMonthName(pace)}`,
       body:`Dat is <strong>${daysAfter} dag${daysAfter!==1?'en':''}</strong> vóór maandeinde. Tempo verlagen of accepteren dat je over budget gaat.`});
+  }
+
+  // ── 0v. VATEN: wisselwerking met de maand ───────────────────────────────
+  // Twee dingen die je nergens anders ziet: een betaling boven de voorziening (kost je buffer),
+  // en betalingen die voorlopen op wat je tot nu toe opzij zette (tijdelijk uit je vrije geld).
+  {
+    const pots=getFixedItems(false).filter(({item})=>hasPot(item,m)).map(({item})=>getPotOutlook(item.id,m)).filter(Boolean);
+    const over=getPotOverrun(m);
+    if(over>0){
+      const wie=pots.filter(p=>p.over).map(p=>esc(p.item.name)).join(', ');
+      signals.push({type:'warning',icon:'alert',
+        title:`${fmt(over)} boven de voorziening${wie?' ('+wie+')':''}`,
+        body:`Dat stuk had je niet gereserveerd: het gaat deze maand van je buffer af. Blijft over: ${fmtN(Math.round(getSaved(m)))}.`});
+    }
+    const voor=pots.filter(p=>!p.over&&p.win.months>1&&p.ahead>0.5);
+    const voorTot=voor.reduce((t,p)=>t+p.ahead,0);
+    const buffer=Math.max(0,getMonthlyIncome(m)-getFixedCosts(m)-budget);
+    if(voorTot>Math.max(50,buffer*0.25)){
+      signals.push({type:'info',icon:'activity',
+        title:`Je schiet ${fmt(Math.round(voorTot))} voor op je vaten`,
+        body:`Je betaalde al meer dan je via je vaste kosten tot nu toe opzij zette (${voor.map(p=>esc(p.item.name)+' '+fmt(Math.round(p.ahead))).join(', ')}). Over het hele venster klopt het, maar tot dan komt dit uit je vrije geld.`});
+    }
   }
 
   // ── 0c. UITSCHIETER-IMPACT ──────────────────────────────────────────────
@@ -6831,8 +7044,7 @@ function renderDayHero(){
   }
 
   // Tempo-indicator: huidig vs historisch gemiddelde op dit punt
-  const hist=getMonthHistory(4).filter(h=>h.spent>0);
-  const stats=calcStats(hist.map(h=>h.spent));
+  const stats=calcHistLevel();
   let tempoHTML='';
   if(stats.n>=2&&pace.pctElapsed>0.05){
     const expectedNow=stats.mean*_fcProfile().F(pace.pctElapsed); // jouw ritme, niet lineair
@@ -7039,7 +7251,7 @@ function renderStatsSection(){
   const sec=$('fc-stats-section');if(!sec)return;
   const hist=getMonthHistory(12);
   const histSpent=hist.map(h=>h.spent);
-  const stats=calcStats(histSpent);
+  const stats=calcHistLevel();
   const budget=getMonthBudget();
   const income=getMonthlyIncome();
   const m=mkd();
@@ -7232,10 +7444,16 @@ function openTxEditModal(txId){
         <input type="text" class="field-input" id="tx-edit-detail" value="${esc(tx.detail||'')}" placeholder="bv. Colruyt" autocomplete="off">
       </div>
       <div>
-        <label class="wp-input-label">Categorie</label>
+        <label class="wp-input-label">Hoort bij</label>
         <select class="field-input" id="tx-edit-cat" style="width:100%">
+          <optgroup label="Maandbudget">
           ${monthlyCats.map(c=>`<option value="${esc(c.id)}" ${c.id===tx.catId?'selected':''}>${esc(c.name)}</option>`).join('')}
+          </optgroup>
+          ${getFixedItems().length?`<optgroup label="Al voorzien (vaste kost)">
+          ${getFixedItems().map(({item})=>`<option value="fx:${esc(item.id)}">${esc(item.name)}</option>`).join('')}
+          </optgroup>`:''}
         </select>
+        <div id="tx-edit-pot-note" style="font-size:11px;color:var(--n3);line-height:1.45;margin-top:5px"></div>
       </div>
     </div>
     <div style="display:flex;gap:8px;margin-top:18px">
@@ -7246,6 +7464,19 @@ function openTxEditModal(txId){
   $('tx-edit-cancel').onclick=()=>modal.classList.remove('open');
   $('tx-edit-save').onclick=()=>saveTxEdit(txId);
   $('tx-edit-delete').onclick=()=>deleteTx(txId);
+  // Uitleg bij omzetten naar een vat, en een voorstel als de omschrijving bij een vaste kost past.
+  const note=$('tx-edit-pot-note'),sel=$('tx-edit-cat');
+  const sug=matchFixedItem(tx.detail);
+  const upd=()=>{
+    if(sel.value.startsWith('fx:')){
+      const pot=getFixedPot(sel.value.slice(3),tx.month);
+      note.textContent=pot?`Verhuist naar het vat (${fmt(pot.used)} van ${fmt(pot.capacity)}) en telt niet meer mee in je maandbudget.`:'';
+    } else if(sug){
+      note.innerHTML=`Lijkt te horen bij je vaste kost <strong>${esc(sug.item.name)}</strong>. <a href="#" id="tx-edit-sug" style="color:var(--a);font-weight:700;text-decoration:none">Zet om</a>`;
+      $('tx-edit-sug').onclick=e=>{e.preventDefault();sel.value='fx:'+sug.item.id;upd();};
+    } else note.textContent='';
+  };
+  sel.onchange=upd;upd();
   enableCalc($('tx-edit-amount'));
   modal.classList.add('open');
 }
@@ -7258,6 +7489,19 @@ function saveTxEdit(txId){
   const newDetail=($('tx-edit-detail').value||'').trim();
   const newCatId=$('tx-edit-cat').value;
   if(newAmount===0){showToast('⚠ Bedrag mag niet 0 zijn',2500);return;}
+  if(newCatId.startsWith('fx:')){
+    // Omzetten naar een vat: de uitgave verdwijnt uit het maandbudget en vult de voorziening.
+    const fixedId=newCatId.slice(3);
+    if(!moveTxToPot(txId,fixedId,newAmount,newDetail))return;
+    $('m-new').classList.remove('open');
+    const dm=$('detail-modal-bg');
+    if(dm&&dm.classList.contains('open')){const cur=$('detail-modal-body');if(cur)cur.innerHTML=buildUitgegevenDetail(_uitgegevenMonth||mkd(viewMonth));}
+    updateDash();
+    const cm=$('m-cat');if(cm&&cm.classList.contains('open')&&typeof renderCatEdit==='function')renderCatEdit();
+    const pot=getFixedPot(fixedId,oldMonth);
+    showToast(pot?`Op vat ${pot.item.name}: ${fmt(pot.used)} van ${fmt(pot.capacity)}`:'✓ Omgezet',3000);
+    return;
+  }
   tx.amount=newAmount;
   tx.detail=newDetail;
   tx.catId=newCatId;
@@ -7833,6 +8077,9 @@ function buildGespaardDetail(m){
       ?{lbl:'− Maandbudgetten',val:-budget,c:'var(--n2)'}
       :{lbl:'− Variabele uitgaven',val:-spent,c:'var(--n2)'},
   ];
+  // Betaald boven de voorziening van een vat: niet gereserveerd geld, dus van de buffer af.
+  const potOver=getPotOverrun(m);
+  if(potOver>0)breakdown.push({lbl:'− Boven voorziening vaten',val:-potOver,c:'var(--r)'});
 
   // ── Tip ───────────────────────────────────────────────
   const topVar=S.categories.filter(c=>c.type==='monthly')

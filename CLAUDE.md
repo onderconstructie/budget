@@ -20,7 +20,10 @@ Dit is een privé-budgetapp. **Vóór elke commit, elk document, elke screenshot
 - `S.transactions` en `S.monthlyData` zijn twee representaties van dezelfde uitgaven en moeten samen gewijzigd worden.
 - `S.fixedPayments` staat daar los van: betalingen afgeboekt op een vaste kost. Ze vullen het "vat" van die kost over zijn eigen periode (maand, kwartaal of kalenderjaar) en mogen nooit meetellen in `getMonthSpent()` of in de maandbudgetten — dat geld is al voorzien via de vaste kosten. Bewust één enkele lijst zonder maandtotalen-spiegel.
 - Een belegging in `S.wealth.holdings` is **één totaalbedrag in euro**: `manualValue` (huidige waarde, verplicht) en `totalCostEur` (totaal ingelegd, optioneel — alleen daarmee toont de app rendement). Bewust geen aantal × koers: de app haalt geen koersen op en het gaat om het totaal. Voer geen per-aandeel velden opnieuw in; schema 3 heeft ze verwijderd.
-- Een vat is opt-in per post via `item.track` (standaard uit). Bedoeld voor kosten die je zelf onregelmatig betaalt (reizen, onderhoud, studie), niet voor domiciliëringen. Alleen posten met `track` staan in de afboeklijst; een post met `track` uit maar met betalingen in het lopende venster houdt zijn vat zichtbaar, zodat geld nooit uit beeld verdwijnt.
+- Een vat hoort bij een vaste kost (`item.track`). Het gaat vanzelf aan bij de eerste betaling die erop wordt afgeboekt; het schakelaartje bij Vast zet het handmatig aan of uit. Een post met `track` uit maar met betalingen in het lopende venster houdt zijn vat zichtbaar, zodat geld nooit uit beeld verdwijnt.
+- Wisselwerking vaten ↔ maand: wat binnen de voorziening valt, raakt geen enkel maandcijfer. Alleen het stuk bóven de voorziening (`getPotOverrun(mk)`) gaat van buffer/gespaard af, één keer, in de maand waarin het gebeurde. Een niet-opgebruikt vat telt bewust niet als extra gespaard: de app weet niet of het geld over is of nog niet is afgeboekt.
+- De app stelt een vat alleen vóór (`matchFixedItem`, op naam van de kost of een eerder afgeboekte omschrijving). Er wordt nooit automatisch op een vat geboekt; de gebruiker tikt het voorstel aan.
+- Prognose, signalen en statistieken delen één maat voor "een gewone maand" (`calcHistLevel`, robuust en recentie-gewogen). Gebruik daar geen `calcStats` naast.
 
 ## Conventies
 
