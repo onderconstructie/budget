@@ -491,7 +491,13 @@ test('jaaroverzicht: jaarbedragen, echte betalingen bij vaten, aanname bij de re
   eq([r.reizen, r.water, r.huurCap, r.huurAuto, r.vorigReizen, r.vorigFrac], [[1200, 700], [360, 100], 10200, true, 999, 1]);
   await page.evaluate(() => { updateDash(); });
   await page.click('#d-pots .fy-link');
-  ok(await page.locator('#detail-modal-body .fy-row').count() >= 3, 'jaaroverzicht toont geen balken');
+  ok(await page.locator('#detail-modal-body .fy-row').count() >= 3, 'jaaroverzicht toont geen balken');  await page.evaluate(() => closeDetailModal());
+  // Ook in Analyse → Trends, met dezelfde cijfers
+  await page.click('.nav-btn[data-s=analytics]'); await page.click('.an-tab[data-tab=trends]');
+  const kaart = await page.evaluate(() => { const d = getFixedYear(new Date().getFullYear()); return { tekst: document.querySelector('#yr-fixed .fy-head').textContent, verwacht: fmt(Math.round(d.vatPaid + d.autoPaid)) + ' / ' + fmt(Math.round(d.cap)), rijen: document.querySelectorAll('#yr-fixed .fy-mini-row').length }; });
+  ok(kaart.tekst.includes(kaart.verwacht) && kaart.rijen >= 2, 'kaart in Analyse wijkt af: ' + JSON.stringify(kaart));
+  await page.click('#yr-fixed .fy-card');
+  ok(await page.locator('#detail-modal-body .fy-row').count() >= 3, 'kaart opent het volledige overzicht niet');
 });
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {

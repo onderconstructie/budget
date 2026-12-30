@@ -989,6 +989,16 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 .fy-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:11px;color:var(--n2)}
 .fy-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .fy-legend i.t{width:2px;height:11px;background:rgba(0,0,0,.35);border-radius:1px;margin:0 8px 0 3px;vertical-align:-2px}
+.fy-card{margin:22px 0 4px;padding:14px 16px 12px;background:var(--s1);border:1px solid var(--l0);border-radius:var(--r8);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s}
+.fy-card:active{transform:scale(.99)}
+.fy-mini{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.fy-mini-row{display:flex;align-items:center;gap:10px}
+.fy-mini-name{width:88px;flex-shrink:0;font-family:var(--mono);font-size:12px;font-weight:600;color:var(--n1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fy-mini-amt{flex-shrink:0;min-width:92px;text-align:right;font-family:var(--mono);font-size:11.5px;font-weight:700}
+.fy-mini-amt i{font-style:normal;font-weight:500;color:var(--n3)}
+.fy-mini-more{font-size:11px;color:var(--n3);font-family:var(--mono)}
+.fy-card-more{margin-top:12px;padding-top:10px;border-top:1px solid var(--l0);display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--n1)}
+.fy-card-more span{color:var(--a)}
 .fy-link{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:12px;padding:11px 14px;border:1px solid var(--l1);background:var(--s1);border-radius:var(--r6);font-family:var(--mono);font-size:12px;font-weight:700;color:var(--n1);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .fy-link span{color:var(--a)}
 .vat-done{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--l1);background:transparent;border-radius:100px;font-family:var(--mono);font-size:11px;font-weight:700;color:var(--n2);cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -1291,6 +1301,8 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
       <div id="yr-year-view" style="display:none;padding:0 16px 0">
         <div id="yr-year-body"></div>
       </div>
+      <!-- Vaste kosten van hetzelfde jaar: vult de grafiek hierboven aan, die alleen variabele uitgaven toont -->
+      <div id="yr-fixed" style="padding:0 16px"></div>
     </div>
   </div>
 
@@ -1376,7 +1388,7 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 <div class="set-section"><div class="set-title">Gevaarlijk</div><div class="set-list">
 <div class="set-row danger" id="s-reset"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Alles wissen</span></div>
 </div></div>
-<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.074</div>
+<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.075</div>
 <div class="set-section" id="disclaimer-section">
   <div class="set-title">Disclaimer</div>
   <p class="set-note" style="font-size:11.5px;line-height:1.6;color:var(--n3)">
@@ -4621,6 +4633,33 @@ function renderYearSection(){
   } else {
     renderYearOverviewBody();
   }
+  renderYearFixed(yrMode==='month'?anYear:new Date().getFullYear());
+}
+// Compacte kaart onder het jaaroverzicht: de vaste kosten van dat jaar, met de vaten als balkjes.
+// Eén tik opent het volledige overzicht. Zelfde cijfers als getFixedYear(), dus nooit tegenstrijdig.
+function renderYearFixed(year){
+  const el=$('yr-fixed');if(!el)return;
+  if(!getFixedItems().length){el.innerHTML='';return;}
+  const d=getFixedYear(year);
+  const pct=(v,c)=>c>0?Math.min(100,v/c*100):0;
+  const tick=d.frac>0&&d.frac<1?`<div class="fy-tick" style="left:${d.frac*100}%"></div>`:'';
+  el.innerHTML=`<div class="fy-card" onclick="openFixedYear(${year})" role="button" tabindex="0" aria-label="Jaaroverzicht vaste kosten ${year} openen">
+    <div class="fy-head" style="margin-bottom:10px"><span>Vaste kosten ${year}</span><span>${fmt(Math.round(d.vatPaid+d.autoPaid))} / ${fmt(Math.round(d.cap))}</span></div>
+    <div class="fy-track big">
+      <div style="display:flex;height:100%;border-radius:inherit;overflow:hidden">
+        <div style="width:${pct(d.vatPaid,d.cap)}%;background:#0ea5e9"></div>
+        <div style="width:${pct(d.autoPaid,d.cap)}%;background:rgba(14,165,233,.35)"></div>
+      </div>${tick}
+    </div>
+    ${d.vat.length?`<div class="fy-mini">${d.vat.slice(0,5).map(r=>{
+      const c=r.over?'var(--r)':r.cap>0&&r.paid/r.cap>=0.9?'var(--w)':'var(--g)';
+      return`<div class="fy-mini-row"><span class="fy-mini-name">${esc(r.item.name)}</span>
+        <span class="fy-track thin" style="flex:1"><span class="fy-fill" style="display:block;width:${pct(r.paid,r.cap)}%;background:${c}"></span></span>
+        <span class="fy-mini-amt" style="color:${r.over?'var(--r)':'var(--n2)'}">${fmt(Math.round(r.paid))}<i> / ${fmt(Math.round(r.cap))}</i></span></div>`;}).join('')}
+      ${d.vat.length>5?`<div class="fy-mini-more">+ ${d.vat.length-5} andere</div>`:''}</div>`
+    :`<div style="font-size:11.5px;color:var(--n3);line-height:1.5;margin-top:10px">Nog geen vaten dit jaar. Boek een betaling af op een vaste kost en ze krijgt hier haar eigen balk.</div>`}
+    <div class="fy-card-more">Volledig overzicht <span>→</span></div>
+  </div>`;
 }
 
 function renderYearOverviewBody(){
