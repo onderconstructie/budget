@@ -560,6 +560,22 @@ test('indexering: herinnering vanaf de maand, weg na aanpassen, via het scherm i
     return { gasRaming: isEstimate(g), gsmRaming: isEstimate(h), gasHome: !!document.querySelector('#d-pots .pot-row[data-pid=gas]'), gsmHome: !!document.querySelector('#d-pots .pot-row[data-pid=gsm]') }; });
   eq(r2, { gasRaming: true, gsmRaming: false, gasHome: true, gsmHome: false }, 'raming staat op het startscherm, een vast bedrag niet');
 });
+test('schrapbaar: verdeling telt op tot de vaste kosten en verandert verder niets', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const m = mkd(new Date()), s0 = getFixedSplit(), saved0 = getSaved(m), vast0 = getFixedCosts();
+    saveFixedItemSettings('internet', { amount: 45, mode: 'vast', day: 0, indexMonth: 0, optional: true });   // 45/m
+    saveFixedItemSettings('reizen_e', { amount: 1200, mode: 'raming', day: 0, indexMonth: 0, optional: true }); // 100/m
+    const s1 = getFixedSplit();
+    saveFixedItemSettings('internet', { amount: 45, mode: 'vast', day: 0, indexMonth: 0 });                    // zonder 'optional' blijft de stand staan
+    return { voor: [s0.optional, Math.abs(s0.must - vast0) < 0.01], na: [s1.optional, Math.abs(s1.total - vast0) < 0.01], gelijk: getSaved(m) === saved0 && getFixedCosts() === vast0,
+      blijft: getFixedItem('internet').item.optional, raming: isEstimate(getFixedItem('reizen_e').item) };
+  });
+  eq(r, { voor: [0, true], na: [145, true], gelijk: true, blijft: true, raming: true });
+  await page.evaluate(() => openMetricDetail('vast'));
+  ok(await page.locator('.fx-split').count() === 1 && await page.locator('.fx-opt').count() === 2, 'verdeling of markering ontbreekt bij Vast');
+  await page.click('button[aria-label="Internet instellen"]'); await page.click('#fs-opt'); await page.click('#fs-save');
+  eq(await page.evaluate(() => [getFixedItem('internet').item.optional, getFixedSplit().optional]), [false, 100], 'uitzetten via het scherm');
+});
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {
     const href = document.querySelector('link[rel=manifest]').href;
