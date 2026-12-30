@@ -24,6 +24,8 @@ Dit is een privé-budgetapp. **Vóór elke commit, elk document, elke screenshot
 - Wisselwerking vaten ↔ maand: wat binnen de voorziening valt, raakt geen enkel maandcijfer. Alleen het stuk bóven de voorziening (`getPotOverrun(mk)`) gaat van buffer/gespaard af, één keer, in de maand waarin het gebeurde. Een niet-opgebruikt vat telt niet vanzelf als extra gespaard: de app weet niet of het geld over is of nog niet is afgeboekt. Pas als de gebruiker het vat afrondt (`S.fixedDone`, per venster; `setPotDone`) komt de rest vrij via `getPotRelease(mk)`, in de laatste maand van het venster. Een nieuwe betaling heropent het vat.
 - Jaaroverzicht (`getFixedYear`, `openFixedYear`): alle vaste kosten per kalenderjaar. Bij vaten tellen echte betalingen; bij posten zonder vat is "betaald" een aanname (= opzij gezet tot nu) en dat staat er ook bij.
 - De app stelt een vat alleen vóór (`matchFixedItem`, op naam van de kost of een eerder afgeboekte omschrijving). Er wordt nooit automatisch op een vat geboekt; de gebruiker tikt het voorstel aan.
+- Enige uitzondering, op uitdrukkelijke instelling per post: `item.auto = {day, since, skip}` (alleen maandelijkse kosten) laat `applyAutoPayments()` de maandbetaling vanaf die dag zelf afboeken, als echte betaling met `auto:true` tegen het bedrag van dat moment. Zo herschrijft een indexering het verleden niet. Een verwijderde automatische betaling komt niet terug.
+- Indexering rekent de app nooit zelf uit. `item.indexMonth` geeft vanaf die maand een herinnering tot het bedrag is aangepast of bevestigd (`item.indexDone` = jaar).
 - Prognose, signalen en statistieken delen één maat voor "een gewone maand" (`calcHistLevel`, robuust en recentie-gewogen). Gebruik daar geen `calcStats` naast.
 
 ## Conventies

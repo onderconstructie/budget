@@ -499,6 +499,61 @@ test('jaaroverzicht: jaarbedragen, echte betalingen bij vaten, aanname bij de re
   await page.click('#yr-fixed .fy-card');
   ok(await page.locator('#detail-modal-body .fy-row').count() >= 3, 'kaart opent het volledige overzicht niet');
 });
+test('automatisch afboeken: vanaf de ingestelde dag, één keer per maand, bedrag van dat moment', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const nu = new Date(), y = nu.getFullYear(), mnd = nu.getMonth() + 1, m = _monthKey(y, mnd), dag = nu.getDate();
+    const vorige = new Date(y, mnd - 2, 1), vm = _monthKey(vorige.getFullYear(), vorige.getMonth() + 1);
+    S.fixedPayments = []; S.fixedDone = {}; _invalidateCaches();
+    const huur = getFixedItem('huur').item, n = id => S.fixedPayments.filter(p => p.fixedId === id);
+    // Vandaag of eerder → meteen geboekt; twee keer draaien mag niets verdubbelen
+    saveFixedItemSettings('huur', { amount: 850, auto: true, day: 1, indexMonth: 0 });
+    applyAutoPayments(); applyAutoPayments();
+    const eerst = n('huur').map(p => [p.month, p.amount, p.auto]);
+    const gespaardGelijk = getPotOverrun(m);
+    // Gemiste maand wordt ingehaald, tegen het bedrag van nu; daarna indexeren verandert het verleden niet
+    huur.auto.since = vm; applyAutoPayments();
+    const ingehaald = n('huur').length;
+    saveFixedItemSettings('huur', { amount: 900, auto: true, day: 1, indexMonth: 0 });
+    const naIndex = n('huur').map(p => p.amount).sort();
+    // Verwijderen: komt niet terug
+    deleteFixedPayment(n('huur').find(p => p.month === m).id); applyAutoPayments();
+    const naWis = n('huur').filter(p => p.month === m).length;
+    // Dag nog niet bereikt → nog niets (alleen te testen als er nog een latere dag in de maand is)
+    const dim = new Date(y, mnd, 0).getDate(); let later = null;
+    if (dag < dim) { saveFixedItemSettings('internet', { amount: 45, auto: true, day: dim, indexMonth: 0 }); later = n('internet').length; }
+    // Al handmatig betaald deze maand → niet nog eens
+    addFixedPayment('gsm', m, 15, 'Zelf'); saveFixedItemSettings('gsm', { amount: 15, auto: true, day: 1, indexMonth: 0 });
+    // Kwartaalpost: automatisch wordt geweigerd
+    saveFixedItemSettings('water', { amount: 90, auto: true, day: 1, indexMonth: 0 });
+    return { eerst, gespaardGelijk, ingehaald, naIndex, naWis, later, gsm: n('gsm').length, water: !!getFixedItem('water').item.auto, m };
+  });
+  eq(r.eerst, [[r.m, 850, true]], 'één automatische betaling van het volle bedrag');
+  eq([r.gespaardGelijk, r.ingehaald, r.naIndex, r.naWis, r.gsm, r.water], [0, 2, [850, 850], 0, 1, false]);
+  ok(r.later === null || r.later === 0, 'mag niet boeken vóór de ingestelde dag');
+});
+test('indexering: herinnering vanaf de maand, weg na aanpassen, via het scherm in te stellen', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const nu = new Date(), mnd = nu.getMonth() + 1, it = getFixedItem('huur').item;
+    saveFixedItemSettings('huur', { amount: 850, auto: false, day: 1, indexMonth: mnd });       // deze maand → meteen herinneren
+    const nuDue = indexDue(it);
+    saveFixedItemSettings('huur', { amount: 870, auto: false, day: 1, indexMonth: mnd });       // bedrag aangepast → klaar voor dit jaar
+    const naAanpassen = indexDue(it), bedrag = it.amount;
+    const gsm = getFixedItem('gsm').item; let voorbij = null;
+    if (mnd > 1) { saveFixedItemSettings('gsm', { amount: 15, auto: false, day: 1, indexMonth: mnd - 1 }); voorbij = indexDue(gsm); }
+    it.indexDone = nu.getFullYear() - 1;                                                         // volgend jaar komt ze terug
+    return { nuDue, naAanpassen, bedrag, voorbij, terug: indexDue(it) };
+  });
+  eq([r.nuDue, r.naAanpassen, r.bedrag, r.terug], [true, false, 870, true]);
+  ok(r.voorbij === null || r.voorbij === false, 'een maand die dit jaar al voorbij is, mag niet meteen herinneren');
+  // Via het scherm: herinnering staat op het startscherm, instelvenster zet automatisch aan
+  await page.evaluate(() => updateDash());
+  ok(await page.locator('#d-pots .vat-idx').count() === 1, 'herinnering ontbreekt op het startscherm');
+  await page.evaluate(() => openMetricDetail('vast'));
+  await page.click('button[aria-label="GSM instellen"]');
+  await page.click('#fs-auto'); await page.fill('#fs-day', '1'); await page.click('#fs-save');
+  const na = await page.evaluate(() => ({ auto: getFixedItem('gsm').item.auto?.day, n: S.fixedPayments.filter(p => p.fixedId === 'gsm' && p.auto).length, rij: !!document.getElementById('vat-gsm') }));
+  eq(na, { auto: 1, n: 1, rij: true }, 'instellen via het scherm');
+});
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {
     const href = document.querySelector('link[rel=manifest]').href;
