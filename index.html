@@ -973,7 +973,7 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 .qe-pot-btn.on{border-style:solid;background:rgba(14,165,233,.13)}
 .fy-row{padding:10px 0;border-bottom:1px solid var(--l0);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .fy-row:last-child{border-bottom:none}
-.fy-row.auto{cursor:default;padding:7px 0}
+.fy-row.auto{padding:9px 0}
 .fy-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
 .fy-name{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--n0);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:5px}
 .fy-row.auto .fy-name{font-weight:600;font-size:12.5px;color:var(--n1)}
@@ -1001,6 +1001,9 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 .fy-card-more span{color:var(--a)}
 .fy-link{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:12px;padding:11px 14px;border:1px solid var(--l1);background:var(--s1);border-radius:var(--r6);font-family:var(--mono);font-size:12px;font-weight:700;color:var(--n1);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .fy-link span{color:var(--a)}
+.vat-kind{flex-shrink:0;padding:4px 10px;border:1px solid var(--l1);background:transparent;border-radius:100px;font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--n3);cursor:pointer;-webkit-tap-highlight-color:transparent;margin:-3px 0}
+.vat-kind.est{border-color:rgba(233,30,140,.3);background:var(--a-dim);color:var(--a)}
+.vat-kind:active{transform:scale(.96)}
 .vat-set{width:30px;height:30px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border:none;background:transparent;color:var(--n3);cursor:pointer;border-radius:var(--r4);margin:-6px 2px -6px 0;-webkit-tap-highlight-color:transparent}
 .vat-set:active{background:var(--s2);color:var(--n1)}
 .vat-idx{display:block;width:100%;text-align:left;padding:8px 11px;border:1px solid rgba(217,119,6,.3);background:var(--w-dim);color:var(--w);border-radius:var(--r6);font-family:var(--sans);font-size:12px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -1391,7 +1394,7 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 <div class="set-section"><div class="set-title">Gevaarlijk</div><div class="set-list">
 <div class="set-row danger" id="s-reset"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Alles wissen</span></div>
 </div></div>
-<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.076</div>
+<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.077</div>
 <div class="set-section" id="disclaimer-section">
   <div class="set-title">Disclaimer</div>
   <p class="set-note" style="font-size:11.5px;line-height:1.6;color:var(--n3)">
@@ -1840,11 +1843,17 @@ function hasPot(item,mk){
   return item.track===true
     ||getFixedPayments(item.id,fixedPotWindow(item.period||'m',mk||mkd())).length>0;
 }
+// Twee soorten vaste kost, zonder extra categorie:
+//  • vast bedrag (standaard): het bedrag ligt vast en de kost vult zichzelf, gelijkmatig over haar
+//    periode; met een betaaldag (item.auto, alleen maandelijks) boekt de app ze die dag echt af.
+//  • raming (item.track): je weet dát je het uitgeeft maar niet hoeveel (reizen, onderhoud).
+//    Je boekt zelf af wat je betaalt; dat is het vat.
+function isEstimate(item){return item.track===true&&!item.auto;}
 function toggleFixedTrack(fixedId){
   const f=getFixedItem(fixedId);
   if(!f)return;
   f.item.track=!f.item.track;
-  if(!f.item.track)delete f.item.auto;   // vat uit = ook niet meer automatisch afboeken
+  if(f.item.track)delete f.item.auto;    // een raming boek je zelf af, niet automatisch
   save();
   openMetricDetail('vast');
 }
@@ -1938,7 +1947,7 @@ function indexDue(item){
   return !!item.indexMonth&&now.getMonth()+1>=item.indexMonth&&item.indexDone!==now.getFullYear();
 }
 function getIndexDueItems(){return getFixedItems().filter(({item})=>indexDue(item));}
-// Instellingen van één vaste kost opslaan. `cfg`: {amount, auto:bool, day, indexMonth}.
+// Instellingen van één vaste kost opslaan. `cfg`: {amount, mode:'vast'|'raming', day (0 = geen betaaldag), indexMonth}.
 function saveFixedItemSettings(fixedId,cfg){
   const f=getFixedItem(fixedId);
   if(!f)return false;
@@ -1953,10 +1962,12 @@ function saveFixedItemSettings(fixedId,cfg){
     // Pas ingesteld en de maand is dit jaar al voorbij: begin volgend jaar met herinneren.
     it.indexDone=im&&cm>im?cy:undefined;
   }
-  if(cfg.auto&&(it.period||'m')==='m'){
-    const day=Math.min(31,Math.max(1,Math.round(cfg.day||1)));
+  // Soort: 'raming' = zelf afboeken; anders vast bedrag, met optioneel een betaaldag (maandelijks).
+  const raming=cfg.mode==='raming';
+  it.track=raming;
+  if(!raming&&cfg.day>=1&&(it.period||'m')==='m'){
+    const day=Math.min(31,Math.max(1,Math.round(cfg.day)));
     it.auto={day,since:it.auto?.since||_monthKey(cy,cm),skip:it.auto?.skip||[]};
-    it.track=true;
   } else delete it.auto;
   _invalidateCaches();
   save();
@@ -2019,7 +2030,9 @@ function getFixedYear(year){
     const per=item.period||'m';
     const cap=item.enabled===true?(item.amount||0)*(per==='y'?1:per==='q'?4:12):0;
     const hasVat=item.track===true||paid>0;
-    rows.push({group,item,cap,paid:hasVat?paid:cap*frac,accrued:cap*frac,hasVat,over:hasVat&&paid>cap+0.005,
+    const est=hasVat&&!item.auto;          // raming: echte, zelf afgeboekte betalingen
+    // Vast bedrag: vult zichzelf naar rato van het jaar, ook als een betaaldag pas later is ingesteld.
+    rows.push({group,item,cap,paid:est?paid:cap*frac,accrued:cap*frac,hasVat:est,over:est&&paid>cap+0.005,
       done:per==='y'&&isPotDone(item.id,{from})});
   });
   const vat=rows.filter(r=>r.hasVat).sort((a,b)=>b.cap-a.cap),auto=rows.filter(r=>!r.hasVat).sort((a,b)=>b.cap-a.cap);
@@ -2052,9 +2065,9 @@ function buildFixedYearDetail(year){
       <div class="fy-track"><div class="fy-fill" style="width:${pct(r.paid,r.cap)}%;background:${c}"></div>${tick(r.cap)}</div>
       <div class="fy-meta"><span>${fmt(r.paid)} / ${fmt(r.cap)}</span><span>${r.cap>0?Math.round(r.paid/r.cap*100):0}%</span></div>
     </div>`;};
-  const autoRow=r=>`<div class="fy-row auto">
-      <div class="fy-top"><span class="fy-name">${esc(r.item.name)}</span><span class="fy-amt" style="color:var(--n2)">${fmt(r.cap)}</span></div>
-      <div class="fy-track thin"><div class="fy-fill" style="width:${pct(r.paid,r.cap)}%;background:rgba(14,165,233,.55)"></div></div>
+  const autoRow=r=>`<div class="fy-row auto" onclick="openFixedItemSettings('${r.item.id}')">
+      <div class="fy-top"><span class="fy-name">${esc(r.item.name)}</span><span class="fy-amt" style="color:var(--n2)">${fmt(Math.round(r.paid))}<span style="font-weight:500;color:var(--n3)"> / ${fmt(Math.round(r.cap))}</span></span></div>
+      <div class="fy-track"><div class="fy-fill" style="width:${pct(r.paid,r.cap)}%;background:rgba(14,165,233,.6)"></div></div>
     </div>`;
   const paidAll=d.vatPaid+d.autoPaid;
   return`
@@ -2077,18 +2090,18 @@ function buildFixedYearDetail(year){
       </div>${tick(d.cap)}
     </div>
     <div class="fy-legend">
-      <span><i style="background:#0ea5e9"></i>Afgeboekt ${fmt(Math.round(d.vatPaid))}</span>
-      <span><i style="background:rgba(14,165,233,.35)"></i>Aangenomen ${fmt(Math.round(d.autoPaid))}</span>
+      <span><i style="background:#0ea5e9"></i>Ramingen, afgeboekt ${fmt(Math.round(d.vatPaid))}</span>
+      <span><i style="background:rgba(14,165,233,.35)"></i>Vaste bedragen ${fmt(Math.round(d.autoPaid))}</span>
       ${d.frac>0&&d.frac<1?`<span><i class="t"></i>Opzij gezet tot nu ${fmt(Math.round(d.accrued))}</span>`:''}
     </div>
   </div>
   ${d.vat.length?`<div class="dm-section">
-    <div class="fy-head"><span>Vaten</span><span>${fmt(Math.round(d.vatPaid))} / ${fmt(Math.round(d.vatCap))}</span></div>
+    <div class="fy-head"><span>Ramingen</span><span>${fmt(Math.round(d.vatPaid))} / ${fmt(Math.round(d.vatCap))}</span></div>
     ${d.vat.map(row).join('')}
-  </div>`:`<div class="dm-section"><div style="font-size:12px;color:var(--n3);line-height:1.55">Nog geen vaten in ${year}. Boek een betaling af op een vaste kost (plusknop → Vaste kost) en ze verschijnt hier met haar eigen balk.</div></div>`}
+  </div>`:`<div class="dm-section"><div style="font-size:12px;color:var(--n3);line-height:1.55">Nog geen ramingen in ${year}. Zet een kost waarvan het bedrag niet vastligt (reizen, onderhoud) bij Vast op Raming, of boek er een betaling op af.</div></div>`}
   ${d.auto.length?`<div class="dm-section">
-    <div class="fy-head"><span>Zonder vat</span><span>${fmt(Math.round(d.autoCap))} per jaar</span></div>
-    <div style="font-size:10.5px;color:var(--n3);line-height:1.5;margin:-2px 0 8px">De app ziet deze betalingen niet. De balk toont wat je tot nu toe opzij zette en neemt aan dat het ook betaald is. Gaat een kost vanzelf van je rekening, zet ze dan bij Vast op automatisch: dan boekt de app ze elke maand echt af.</div>
+    <div class="fy-head"><span>Vult zichzelf</span><span>${fmt(Math.round(d.autoCap))} per jaar</span></div>
+    <div style="font-size:10.5px;color:var(--n3);line-height:1.5;margin:-2px 0 8px">Vaste bedragen: je weet wat het kost, dus de balk loopt vanzelf vol naarmate het jaar vordert. De app controleert niet of de betaling echt gebeurd is.</div>
     ${d.auto.map(autoRow).join('')}
   </div>`:''}`;
 }
@@ -2600,11 +2613,11 @@ function renderCatRowHTML(cat,m){
 // Het streepje toont hoeveel je tot nu toe opzij zette; staat de balk er voorbij, dan schiet je voor.
 function updateDashPots(m){
   const el=$('d-pots');if(!el)return;
-  const pots=getFixedItems(false).filter(({item})=>hasPot(item,m)).map(({item})=>getPotOutlook(item.id,m)).filter(Boolean);
+  const pots=getFixedItems(false).filter(({item})=>hasPot(item,m)&&!item.auto).map(({item})=>getPotOutlook(item.id,m)).filter(Boolean);
   const idx=getIndexDueItems().map(({item})=>`<button class="vat-idx" style="margin-top:14px" onclick="openFixedItemSettings('${item.id}')">${esc(item.name)}: tijd om te indexeren</button>`).join('');
   if(!pots.length){el.innerHTML=idx;return;}
   const used=pots.reduce((t,p)=>t+p.used,0),cap=pots.reduce((t,p)=>t+p.capacity,0);
-  el.innerHTML=`${idx}<div class="dh-label" style="margin-top:22px"><span>Vaten · al voorzien</span><span class="dh-label-meta">${fmt(used)} / ${fmt(cap)}</span></div>
+  el.innerHTML=`${idx}<div class="dh-label" style="margin-top:22px"><span>Ramingen · al voorzien</span><span class="dh-label-meta">${fmt(used)} / ${fmt(cap)}</span></div>
   <div class="dh-cats">${pots.map(p=>{
     const clr=col(p.group.color||'slate');
     const bijna=p.pct>=0.9&&p.left>0.005;   // precies gevuld is klaar, geen waarschuwing
@@ -2617,7 +2630,7 @@ function updateDashPots(m){
       <div class="cat-info">
         <div class="cat-name">${esc(p.item.name)}${p.over?'<i class="cat-alarm">!</i>':''}${p.done?'<span class="pot-check" title="Afgerond"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>':''}</div>
         <div class="cat-bar-track"><div class="cat-bar-inner"><div class="cat-bar-fill ${st}" style="width:${Math.min(100,p.pct*100)}%"></div></div>${p.done?'':tick}</div>
-        <div class="cat-bar-meta"><span class="cat-bar-meta-spent">${fmt(p.used)}</span><span class="cat-bar-meta-sep">/</span>${fmt(p.capacity)} · ${p.item.auto?'automatisch':esc(p.win.label)}${voor}</div>
+        <div class="cat-bar-meta"><span class="cat-bar-meta-spent">${fmt(p.used)}</span><span class="cat-bar-meta-sep">/</span>${fmt(p.capacity)} · ${esc(p.win.label)}${voor}</div>
       </div>
       <div class="cat-right">
         <div class="cat-amount" style="color:${rc}">${p.over?'+'+fmt(-p.left):fmt(p.left)}</div>
@@ -3427,8 +3440,8 @@ function qeWireModeSwitch(){
 // Invoerlijst voor vaste kosten: elke rij toont hoe vol het vat van die kost staat.
 function renderQuickEntryFixed(m){
   // Vaten eerst. Elke andere vaste kost kan ook: de eerste betaling zet haar vat vanzelf aan.
-  const items=getFixedItems().filter(({item})=>hasPot(item,m));
-  const others=getFixedItems().filter(({item})=>!hasPot(item,m));
+  const items=getFixedItems().filter(({item})=>hasPot(item,m)&&!item.auto);
+  const others=getFixedItems().filter(({item})=>!hasPot(item,m)||item.auto);
   const row=({group,item})=>{
       const pot=getFixedPot(item.id,m);
       const clr=col(group.color||'slate');
@@ -3460,7 +3473,7 @@ function renderQuickEntryFixed(m){
     ${items.map(row).join('')}
     ${others.length?`<details class="qf-others"${items.length?'':' open'}>
       <summary>${items.length?'Andere vaste kost':'Kies een vaste kost'} <span>${others.length}</span></summary>
-      <div class="qf-others-note">De eerste betaling zet het vat van die kost aan.</div>
+      <div class="qf-others-note">Deze vullen zichzelf. Boek je er toch iets op af, dan wordt de kost een raming.</div>
       ${others.map(row).join('')}
     </details>`:''}
     ${items.length||others.length?'':`<div style="padding:24px 0;text-align:center;font-size:12.5px;color:var(--n3);line-height:1.6">Je hebt nog geen vaste kosten ingesteld.</div>`}
@@ -4734,7 +4747,7 @@ function renderYearFixed(year){
         <span class="fy-track thin" style="flex:1"><span class="fy-fill" style="display:block;width:${pct(r.paid,r.cap)}%;background:${c}"></span></span>
         <span class="fy-mini-amt" style="color:${r.over?'var(--r)':'var(--n2)'}">${fmt(Math.round(r.paid))}<i> / ${fmt(Math.round(r.cap))}</i></span></div>`;}).join('')}
       ${d.vat.length>5?`<div class="fy-mini-more">+ ${d.vat.length-5} andere</div>`:''}</div>`
-    :`<div style="font-size:11.5px;color:var(--n3);line-height:1.5;margin-top:10px">Nog geen vaten dit jaar. Boek een betaling af op een vaste kost en ze krijgt hier haar eigen balk.</div>`}
+    :`<div style="font-size:11.5px;color:var(--n3);line-height:1.5;margin-top:10px">Je vaste bedragen vullen zichzelf. Kosten waarvan het bedrag niet vastligt, zet je bij Vast op Raming: die krijgen hier een eigen balk.</div>`}
     <div class="fy-card-more">Volledig overzicht <span>→</span></div>
   </div>`;
 }
@@ -8200,11 +8213,12 @@ function buildVastDetail(){
   const overruns=getFixedItems().filter(({item})=>hasPot(item,m)).map(({item})=>getFixedPot(item.id,m)).filter(p=>p&&p.over);
 
   function itemRow(group,item){
-    const setBtn=`<button onclick="openFixedItemSettings('${item.id}')" class="vat-set" aria-label="${esc(item.name)} instellen"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg></button>`;
-    const tags=[item.auto?`automatisch vanaf de ${item.auto.day}e`:'',item.indexMonth?`indexeren in ${MONTHS[item.indexMonth-1].toLowerCase()}`:''].filter(Boolean).join(' · ');
+    const est=isEstimate(item);
+    const setBtn=`<button onclick="openFixedItemSettings('${item.id}')" class="vat-kind${est?' est':''}" aria-label="${esc(item.name)} instellen">${est?'Raming':'Vast'}</button>`;
+    const tags=[item.auto?`betaald op de ${item.auto.day}e`:'',item.indexMonth?`indexeren in ${MONTHS[item.indexMonth-1].toLowerCase()}`:''].filter(Boolean).join(' · ');
     const idx=indexDue(item)?`<button class="vat-idx" onclick="openFixedItemSettings('${item.id}')">Tijd om te indexeren: pas het bedrag aan</button>`:'';
-    const trackBtn=`<button onclick="toggleFixedTrack('${item.id}')" class="vat-toggle${item.track?' on':''}" role="switch" aria-checked="${item.track?'true':'false'}" aria-label="Vat bijhouden voor ${esc(item.name)}"><span></span></button>`;
-    // Geen vat: gewone regel. Dit is een domiciliëring die vanzelf van je rekening gaat.
+    const trackBtn='';
+    // Vast bedrag zonder betalingen in beeld: gewone regel. De kost vult zichzelf.
     if(!hasPot(item,m))return`<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--l0)">
       <div class="dm-row-name" style="font-size:12.5px;flex:1;min-width:0">${esc(item.name)}</div>
       <div style="font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--n2);flex-shrink:0">${fmt(item.amount)}<span style="font-size:9.5px;color:var(--n3);font-weight:600">${item.period==='y'?'/j':item.period==='q'?'/kw':'/m'}</span></div>
@@ -8229,7 +8243,7 @@ function buildVastDetail(){
         <span style="flex-shrink:0">${pot.over?`<span style="color:var(--r);font-weight:700">${fmt(-pot.left)} over de voorziening</span>`:`${fmt(pot.left)} nog voorzien`}</span>
       </div>
       ${idx?`<div style="margin-top:7px">${idx}</div>`:''}
-      ${item.track?'':'<div style="font-size:10px;color:var(--n3);margin-top:3px;font-style:italic">Vat staat uit — blijft zichtbaar zolang er een betaling op staat.</div>'}
+      ${item.track||item.auto?'':'<div style="font-size:10px;color:var(--n3);margin-top:3px;font-style:italic">Vast bedrag, maar er is dit venster op afgeboekt. Zet op Raming als je dat blijft doen.</div>'}
       <div style="margin-top:7px">${pot.done
         ?`<button class="vat-done on" onclick="askReopenPot('${item.id}')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Afgerond${pot.left>0.005?` · ${fmt(pot.left)} vrij${pot.win.months>1?' in '+MONTHS[parseInt(pot.win.to.slice(5,7))-1].toLowerCase():''}`:''}</button>`
         :item.auto&&Math.abs(pot.left)<=0.005?'':`<button class="vat-done" onclick="askPotDone('${item.id}')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Bevestig: vat is klaar</button>`}</div>
@@ -8274,7 +8288,7 @@ function buildVastDetail(){
     </div>
     <button class="fy-link" onclick="openFixedYear()">Jaaroverzicht ${m.slice(0,4)}<span>→</span></button>
     <div style="font-size:10.5px;color:var(--n3);line-height:1.5;margin-top:9px">
-      Een vat toont wat je al betaalde van een voorziene kost; betalingen erop laten je maandbudgetten ongemoeid. Zet het schakelaartje aan voor kosten die je zelf betaalt, zoals reizen of onderhoud. Gaat een kost vanzelf van je rekening, tik dan op de schuifjes ernaast en zet ze op automatisch.
+      Elke kost is <strong>Vast</strong> of een <strong>Raming</strong>. Een vast bedrag ligt vast en vult zichzelf. Een raming is geld dat je voorziet zonder te weten hoeveel het wordt, zoals reizen of onderhoud: daar boek je zelf op af wat je betaalt. Tik op het label om te wisselen.
     </div>
   </div>
   ${overruns.length?`<div class="dm-section">
@@ -8292,7 +8306,7 @@ function buildVastDetail(){
 // Instellingen van één vaste kost: bedrag, automatisch afboeken en de herinnering om te indexeren.
 function openFixedItemSettings(fixedId){
   const f=getFixedItem(fixedId);if(!f)return;
-  const it=f.item,per=it.period||'m',due=indexDue(it);
+  const it=f.item,per=it.period||'m',due=indexDue(it),est=isEstimate(it);
   {const t=$('m-new-title');if(t)t.textContent=it.name;}
   $('m-new-body').innerHTML=`
     <div style="display:flex;flex-direction:column;gap:16px">
@@ -8301,18 +8315,19 @@ function openFixedItemSettings(fixedId){
         <label class="wp-input-label">Bedrag ${per==='y'?'per jaar':per==='q'?'per kwartaal':'per maand'}</label>
         <div class="field-money" style="margin:0"><input type="text" class="field-input" id="fs-amount" value="${inputDec(it.amount)}" inputmode="decimal" autocomplete="off"></div>
       </div>
-      ${per==='m'?`<div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-          <div><div style="font-size:13.5px;font-weight:700;color:var(--n0)">Automatisch afboeken</div>
-          <div style="font-size:11.5px;color:var(--n3);line-height:1.45;margin-top:2px">Voor wat vanzelf van je rekening gaat. De app vult het vat elke maand zelf.</div></div>
-          <button type="button" id="fs-auto" class="vat-toggle${it.auto?' on':''}" role="switch" aria-checked="${it.auto?'true':'false'}" aria-label="Automatisch afboeken"><span></span></button>
+      <div>
+        <label class="wp-input-label">Soort</label>
+        <div class="ev-segment" style="margin:0">
+          <button type="button" class="ev-seg-btn ${est?'':'active'}" data-fsmode="vast">Vast bedrag</button>
+          <button type="button" class="ev-seg-btn ${est?'active':''}" data-fsmode="raming">Raming</button>
         </div>
-        <div id="fs-day-wrap" style="display:${it.auto?'flex':'none'};align-items:center;gap:10px;margin-top:10px">
-          <label class="wp-input-label" for="fs-day" style="margin:0">Vanaf dag</label>
-          <input type="text" class="field-input" id="fs-day" value="${it.auto?.day||1}" inputmode="numeric" autocomplete="off" style="width:64px;text-align:center">
-          <span style="font-size:12px;color:var(--n3)">van elke maand</span>
-        </div>
-      </div>`:`<div style="font-size:11.5px;color:var(--n3);line-height:1.5">Automatisch afboeken kan alleen bij een maandelijkse kost.</div>`}
+        <div id="fs-mode-note" style="font-size:11.5px;color:var(--n3);line-height:1.5;margin-top:7px"></div>
+        ${per==='m'?`<div id="fs-day-wrap" style="align-items:center;gap:10px;margin-top:10px">
+          <label class="wp-input-label" for="fs-day" style="margin:0">Betaaldag</label>
+          <input type="text" class="field-input" id="fs-day" value="${it.auto?.day||''}" placeholder="–" inputmode="numeric" autocomplete="off" style="width:64px;text-align:center">
+          <span style="font-size:12px;color:var(--n3)">van de maand (mag leeg)</span>
+        </div>`:''}
+      </div>
       <div>
         <label class="wp-input-label" for="fs-index">Herinner mij aan indexering</label>
         <select class="field-input" id="fs-index" style="width:100%">
@@ -8326,9 +8341,16 @@ function openFixedItemSettings(fixedId){
       <button class="btn btn-ghost" style="flex:1" id="fs-cancel">${due?'Bedrag klopt':'Annuleren'}</button>
       <button class="btn btn-primary" style="flex:1" id="fs-save">Opslaan</button>
     </div>`;
-  let auto=!!it.auto;
-  const tg=$('fs-auto');
-  if(tg)tg.onclick=()=>{auto=!auto;tg.classList.toggle('on',auto);tg.setAttribute('aria-checked',auto?'true':'false');$('fs-day-wrap').style.display=auto?'flex':'none';};
+  let mode=est?'raming':'vast';
+  const toon=()=>{
+    $$('#m-new-body [data-fsmode]').forEach(b=>b.classList.toggle('active',b.dataset.fsmode===mode));
+    $('fs-mode-note').textContent=mode==='raming'
+      ?'Je voorziet dit bedrag, maar weet niet hoeveel het wordt. Je boekt zelf af wat je betaalt en ziet wat er overblijft.'
+      :'Het bedrag ligt vast en de kost vult zichzelf'+(per==='m'?'. Met een betaaldag boekt de app ze die dag af.':', gelijkmatig over de periode.');
+    const dw=$('fs-day-wrap');if(dw)dw.style.display=mode==='vast'?'flex':'none';
+  };
+  $$('#m-new-body [data-fsmode]').forEach(b=>b.onclick=()=>{mode=b.dataset.fsmode;toon();});
+  toon();
   enableCalc($('fs-amount'));
   const klaar=msg=>{$('m-new').classList.remove('open');updateDash();
     const dm=$('detail-modal-bg');if(dm&&dm.classList.contains('open'))openMetricDetail('vast');
@@ -8341,7 +8363,7 @@ function openFixedItemSettings(fixedId){
   $('fs-save').onclick=()=>{
     const amount=calc($('fs-amount').value)||parseDec($('fs-amount').value);
     if(!(amount>0)){showToast('⚠ Vul een bedrag in',2200);return;}
-    saveFixedItemSettings(fixedId,{amount,auto,day:parseInt($('fs-day')?.value)||1,indexMonth:parseInt($('fs-index').value)||0});
+    saveFixedItemSettings(fixedId,{amount,mode,day:parseInt($('fs-day')?.value)||0,indexMonth:parseInt($('fs-index').value)||0});
     klaar('✓ '+it.name+' opgeslagen');
   };
   $('m-new').classList.add('open');
