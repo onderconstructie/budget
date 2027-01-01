@@ -32,7 +32,7 @@ Dit is een privé-budgetapp. **Vóór elke commit, elk document, elke screenshot
 ## Conventies
 
 - Taal van de UI en van commentaar: Nederlands (België). Maandnamen in lopende zinnen met kleine letter.
-- Bedragen via `fmt()`; komma als decimaalteken in invoervelden (`parseDec`, `inputDec`).
+- Bedragen via `fmt()`; komma als decimaalteken in invoervelden (`parseDec`, `inputDec`). Elk ingevoerd bedrag wordt op de cent afgerond met `round2()` (nooit `Math.round(x*100)/100`: dat rondt 1,005 fout af); `calc()` doet dat zelf. Punten naast een komma zijn duizendtallen (`_normNum`).
 - Kleur betekent iets: groen/rood/oranje alleen voor financiële waarheid, accentkleur alleen voor interactie.
 - Geen nieuwe externe afhankelijkheden. Lettertypes zitten als data-URI in het bestand: IBM Plex Mono voor alle bediening, titels en cijfers (console-karakter), Plus Jakarta Sans enkel voor lopende zinnen, Gabarito enkel voor het woordmerk. Nooit via Google Fonts of een andere externe host laden.
 

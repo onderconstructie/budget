@@ -576,6 +576,28 @@ test('schrapbaar: verdeling telt op tot de vaste kosten en verandert verder niet
   await page.click('button[aria-label="Internet instellen"]'); await page.click('#fs-opt'); await page.click('#fs-save');
   eq(await page.evaluate(() => [getFixedItem('internet').item.optional, getFixedSplit().optional]), [false, 100], 'uitzetten via het scherm');
 });
+test('afronden: op de cent zoals op papier, duizendtallen gelezen, geen rekenstaartjes', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const m = mkd(new Date());
+    const rond = [1.005, 12.345, 2.675, 0.125, 10.004, 19.999, -1.005, 0, 1234.5].map(round2);
+    const lees = ['12,345', '1,005', '1.250,50', '1.250', '12.5', '0,1+0,2', '10/3', '2,675*1', '€ 45,678', '1.234.567,891'].map(v => calc(v) ?? round2(parseDec(v)));
+    // Optellen laat niets achter: 0,1 + 0,2 + drie keer 0,335
+    S.monthlyData[m] = {}; S.transactions = S.transactions.filter(t => t.month !== m); _invalidateCaches();
+    addTransaction('c1', m, 0.1, 'a'); addTransaction('c1', m, 0.2, 'b'); [1, 2, 3].forEach(i => addTransaction('c1', m, 0.335, 'c' + i));
+    const som = getCatSpent('c1', m), txs = S.transactions.filter(t => t.month === m).map(t => t.amount);
+    return { rond, lees, som, txs, veld: inputDec(0.1 + 0.2), veld2: inputDec(1250.5) };
+  });
+  eq(r.rond, [1.01, 12.35, 2.68, 0.13, 10, 20, -1.01, 0, 1234.5], 'round2');
+  eq(r.lees, [12.35, 1.01, 1250.5, 1250, 12.5, 0.3, 3.33, 2.68, 45.68, 1234567.89], 'invoer lezen');
+  eq([r.som, r.txs, r.veld, r.veld2], [1.32, [0.1, 0.2, 0.34, 0.34, 0.34], '0,3', '1250,5']);
+  // Via het scherm: 12,345 intikken wordt 12,35; een som in het veld komt terug met een komma
+  await page.click('#fab');
+  await page.fill('#qa-c2', '12,345'); await page.fill('#qd-c2', 'Test'); await page.click('#qe-save');
+  const opgeslagen = await page.evaluate(() => S.transactions.find(t => t.detail === 'Test').amount);
+  eq(opgeslagen, 12.35, 'ingetikt bedrag op de cent');
+  await page.click('#fab'); await page.fill('#qa-c2', '12+4,505'); await page.press('#qa-c2', 'Enter');
+  eq(await page.inputValue('#qa-c2'), '16,51', 'uitkomst van de rekenbalk: komma en op de cent');
+});
 test('app-installatie: manifest geldig, service worker actief, opent offline', async ({ page }) => {
   const man = await page.evaluate(async () => {
     const href = document.querySelector('link[rel=manifest]').href;

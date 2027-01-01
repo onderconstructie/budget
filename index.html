@@ -1400,7 +1400,7 @@ body{font-family:var(--sans);background:var(--s0);color:var(--n0);line-height:1.
 <div class="set-section"><div class="set-title">Gevaarlijk</div><div class="set-list">
 <div class="set-row danger" id="s-reset"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Alles wissen</span></div>
 </div></div>
-<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.078</div>
+<div style="text-align:center;padding:20px 0 8px;font-size:11.5px;color:var(--n3);font-family:var(--mono);letter-spacing:.5px">v2026.079</div>
 <div class="set-section" id="disclaimer-section">
   <div class="set-title">Disclaimer</div>
   <p class="set-note" style="font-size:11.5px;line-height:1.6;color:var(--n3)">
@@ -1644,12 +1644,32 @@ const mkd=(d=viewMonth)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2
 // parseDec('3,14') = 3.14 ; parseFloat zou '3' teruggeven.
 // Display van een nummer in een input field volgens BE-conventie (komma als decimaalpunt).
 // inputDec(180.25) → "180,25" ; inputDec(0) → "" ; inputDec(undefined) → ""
-const inputDec=(v)=>v?String(v).replace('.',','):'';
-function parseDec(v){if(v==null)return 0;const s=String(v).trim().replace(',','.');const f=parseFloat(s);return isFinite(f)?f:0;}
+// === BEDRAGEN: AFRONDEN EN LEZEN ===
+// Afronden op de cent zoals je het op papier doet: 12,345 → 12,35 en 1,005 → 1,01.
+// Gewoon Math.round(v*100)/100 doet dat fout, omdat 1,005 in een computer net onder 1,005 zit.
+// De omweg via de exponent-notatie rondt af op het getal zoals het geschreven is.
+function round2(v){
+  const n=Number(v);
+  if(!isFinite(n))return 0;
+  const a=Math.abs(n),r=Number(Math.round(Number(a+'e2'))+'e-2');
+  return (n<0?-1:1)*(isFinite(r)?r:Math.round(a*100)/100);
+}
+// Eén getal zoals een mens het typt → rekenbaar: komma is het decimaalteken, punten zijn dan
+// duizendtallen ("1.250,50"). Zonder komma is "1.250" ook een duizendtal, "12.5" een decimaal.
+function _normNum(t){
+  t=String(t);
+  if(t.includes(','))return t.replace(/\./g,'').replace(',','.');
+  if(/^\d{1,3}(\.\d{3})+$/.test(t))return t.replace(/\./g,'');
+  return t;
+}
+// Getal tonen in een invoerveld: komma, hoogstens 4 decimalen, geen rekenstaartjes (0,30000000000000004).
+const inputDec=(v)=>v?String(Math.round(Number(v)*1e4)/1e4).replace('.',','):'';
+function parseDec(v){if(v==null)return 0;const s=_normNum(String(v).replace(/[\s€]/g,''));const f=parseFloat(s);return isFinite(f)?f:0;}
 // Rekenbalk: recursieve-afdalingsparser voor + - * / ( ) met komma als decimaalteken.
 // Bewust geen Function()/eval, zodat de CSP zonder 'unsafe-eval' kan. Geeft null bij ongeldige invoer.
 function calc(expr){
-  const c=String(expr??'').replace(/\s/g,'').replace(/,/g,'.');
+  // Elk getal apart normaliseren (komma, duizendtallen), dan pas rekenen. Uitkomst op de cent.
+  const c=String(expr??'').replace(/\s/g,'').replace(/\d[\d.,]*/g,_normNum);
   if(!c||!/^[\d+\-*/().]+$/.test(c)||/[+\-*/]{2,}/.test(c))return null;
   let i=0;
   const peek=()=>c[i],take=()=>c[i++];
@@ -1662,10 +1682,10 @@ function calc(expr){
   }
   function product(){let v=factor();while(peek()==='*'||peek()==='/'){const op=take();const r=factor();v=op==='*'?v*r:v/r;}return v;}
   function sum(){let v=product();while(peek()==='+'||peek()==='-'){const op=take();const r=product();v=op==='+'?v+r:v-r;}return v;}
-  try{const r=sum();if(i!==c.length)throw 0;return typeof r==='number'&&isFinite(r)?Math.round(r*10000)/10000:null}catch{return null}
+  try{const r=sum();if(i!==c.length)throw 0;return typeof r==='number'&&isFinite(r)?round2(r):null}catch{return null}
 }
 let calcTarget=null;
-function enableCalc(inp){inp.style.fontFamily='var(--font-mono)';const ev=()=>{const r=calc(inp.value);if(r!==null&&/[+\-*/]/.test(inp.value)){inp.value=r;inp.dispatchEvent(new Event('input',{bubbles:true}))}};const updateBar=()=>{const hasOp=/[+\-*/]/.test(inp.value);$('calc-bar').classList.toggle('show',calcTarget===inp&&hasOp);};inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ev()}});inp.addEventListener('input',updateBar);inp.addEventListener('blur',()=>{ev();setTimeout(()=>{if(calcTarget===inp)hideCalcBar()},150)});inp.addEventListener('focus',()=>{calcTarget=inp;updateBar();})}
+function enableCalc(inp){inp.style.fontFamily='var(--font-mono)';const ev=()=>{const r=calc(inp.value);if(r!==null&&/[+\-*/]/.test(inp.value)){inp.value=inputDec(r)||'0';inp.dispatchEvent(new Event('input',{bubbles:true}))}};const updateBar=()=>{const hasOp=/[+\-*/]/.test(inp.value);$('calc-bar').classList.toggle('show',calcTarget===inp&&hasOp);};inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ev()}});inp.addEventListener('input',updateBar);inp.addEventListener('blur',()=>{ev();setTimeout(()=>{if(calcTarget===inp)hideCalcBar()},150)});inp.addEventListener('focus',()=>{calcTarget=inp;updateBar();})}
 function hideCalcBar(){calcTarget=null;$('calc-bar').classList.remove('show')}
 function save(){
   _invalidateCaches();
@@ -1717,7 +1737,7 @@ function hydrateState(p){
     S.wealth.holdings.forEach(h=>{
       if(!(h.manualValue>0)){
         const waarde=(h.quantity||0)*(h.lastPrice||0);
-        if(waarde>0)h.manualValue=Math.round(waarde*100)/100;
+        if(waarde>0)h.manualValue=round2(waarde);
       }
       ['kind','ticker','quantity','avgPrice','lastPrice','lots','totalCost'].forEach(k=>{delete h[k];});
     });
@@ -1907,6 +1927,7 @@ function getFixedPot(fixedId,mk){
 }
 function addFixedPayment(fixedId,month,amount,detail){
   if(!Array.isArray(S.fixedPayments))S.fixedPayments=[];
+  amount=round2(amount);
   S.fixedPayments.push({id:genId(),fixedId,month,amount,detail:(detail||'').trim(),ts:Date.now()});
   // Komt er toch nog een betaling bij, dan was het vat niet afgerond.
   const fi=getFixedItem(fixedId);
@@ -1945,7 +1966,7 @@ function applyAutoPayments(){
         const inMonth=S.fixedPayments.filter(p=>p.fixedId===item.id&&p.month===mk);
         const paid=inMonth.reduce((t,p)=>t+(p.amount||0),0);
         if(!inMonth.some(p=>p.auto)&&paid<amt-0.005){
-          S.fixedPayments.push({id:genId(),fixedId:item.id,month:mk,amount:Math.round((amt-paid)*100)/100,detail:'',auto:true,ts:new Date(y,m-1,day,12).getTime()});
+          S.fixedPayments.push({id:genId(),fixedId:item.id,month:mk,amount:round2(amt-paid),detail:'',auto:true,ts:new Date(y,m-1,day,12).getTime()});
           changed=true;
         }
       }
@@ -2002,7 +2023,7 @@ function isPotDone(fixedId,win){return !!(S.fixedDone&&S.fixedDone[_potKey(fixed
 function setPotDone(fixedId,mk,mode){
   const pot=getFixedPot(fixedId,mk);
   if(!pot)return false;
-  if(mode==='paid'&&pot.left>0.005)addFixedPayment(fixedId,mk,Math.round(pot.left*100)/100,'');
+  if(mode==='paid'&&pot.left>0.005)addFixedPayment(fixedId,mk,round2(pot.left),'');
   if(!S.fixedDone)S.fixedDone={};
   S.fixedDone[_potKey(fixedId,pot.win)]={ts:Date.now()};
   pot.item.track=true;
@@ -2189,10 +2210,10 @@ function moveTxToPot(txId,fixedId,amount,detail){
   const tx=(S.transactions||[]).find(t=>t.id===txId);
   const f=getFixedItem(fixedId);
   if(!tx||!f)return false;
-  if(S.monthlyData[tx.month])S.monthlyData[tx.month][tx.catId]=Math.max(0,(S.monthlyData[tx.month][tx.catId]||0)-tx.amount);
+  if(S.monthlyData[tx.month])S.monthlyData[tx.month][tx.catId]=round2(Math.max(0,(S.monthlyData[tx.month][tx.catId]||0)-tx.amount));
   S.transactions=S.transactions.filter(t=>t.id!==txId);
   if(!Array.isArray(S.fixedPayments))S.fixedPayments=[];
-  S.fixedPayments.push({id:genId(),fixedId,month:tx.month,amount:amount!=null?amount:tx.amount,detail:((detail!=null?detail:tx.detail)||'').trim(),ts:tx.ts||Date.now()});
+  S.fixedPayments.push({id:genId(),fixedId,month:tx.month,amount:round2(amount!=null?amount:tx.amount),detail:((detail!=null?detail:tx.detail)||'').trim(),ts:tx.ts||Date.now()});
   f.item.track=true;
   _invalidateCaches();
   markActivity();
@@ -2303,13 +2324,14 @@ function _buildTxIndex(){
   }
   return idx;
 }
-function setCatAmount(catId,m,amount){if(!S.monthlyData[m])S.monthlyData[m]={};S.monthlyData[m][catId]=Math.max(0,amount);save()}
+function setCatAmount(catId,m,amount){if(!S.monthlyData[m])S.monthlyData[m]={};S.monthlyData[m][catId]=round2(Math.max(0,amount));save()}
 function addTransaction(catId,m,amount,detail){
   if(!S.transactions)S.transactions=[];
+  amount=round2(amount);
   S.transactions.push({id:genId(),catId,month:m,amount,detail:(detail||'').trim(),ts:Date.now()});
-  // Update maandtotaal
+  // Update maandtotaal (op de cent, zodat optellen geen rekenstaartjes achterlaat)
   if(!S.monthlyData[m])S.monthlyData[m]={};
-  S.monthlyData[m][catId]=(S.monthlyData[m][catId]||0)+amount;
+  S.monthlyData[m][catId]=round2((S.monthlyData[m][catId]||0)+amount);
   markActivity();
   save();
 }
@@ -3043,7 +3065,7 @@ function renderCatEdit(){
     <div style="position:relative">
       <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:20px;font-weight:600;color:var(--n3);pointer-events:none">€</span>
       <input type="text" id="ce-amount" inputmode="decimal"
-        value="${spent||''}" placeholder="0"
+        value="${inputDec(spent)}" placeholder="0"
         style="width:100%;padding:14px 14px 14px 32px;font-family:var(--mono);font-size:24px;font-weight:700;letter-spacing:-.5px;background:var(--s2);border:2px solid var(--l1);border-radius:var(--r8);color:var(--n0);outline:none;transition:border-color .15s">
     </div>
     <div style="font-size:12.5px;color:var(--n3);margin-top:6px;padding-left:2px">Rekenmachine: typ bijv. <code style="background:var(--s2);padding:1px 5px;border-radius:3px">85+12.50</code></div>
@@ -7814,8 +7836,8 @@ function saveTxEdit(txId){
   tx.detail=newDetail;
   tx.catId=newCatId;
   if(!S.monthlyData[oldMonth])S.monthlyData[oldMonth]={};
-  S.monthlyData[oldMonth][oldCatId]=Math.max(0,(S.monthlyData[oldMonth][oldCatId]||0)-oldAmount);
-  S.monthlyData[oldMonth][newCatId]=(S.monthlyData[oldMonth][newCatId]||0)+newAmount;
+  S.monthlyData[oldMonth][oldCatId]=round2(Math.max(0,(S.monthlyData[oldMonth][oldCatId]||0)-oldAmount));
+  S.monthlyData[oldMonth][newCatId]=round2((S.monthlyData[oldMonth][newCatId]||0)+newAmount);
   markActivity();
   save();
   $('m-new').classList.remove('open');
@@ -7840,7 +7862,7 @@ function deleteTx(txId){
   const tx=S.transactions.find(t=>t.id===txId);
   if(!tx)return;
   if(S.monthlyData[tx.month]){
-    S.monthlyData[tx.month][tx.catId]=Math.max(0,(S.monthlyData[tx.month][tx.catId]||0)-tx.amount);
+    S.monthlyData[tx.month][tx.catId]=round2(Math.max(0,(S.monthlyData[tx.month][tx.catId]||0)-tx.amount));
   }
   S.transactions=S.transactions.filter(t=>t.id!==txId);
   markActivity();
